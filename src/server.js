@@ -270,6 +270,56 @@ const server = http.createServer(async (req, res) => {
     const pathname = parsedUrl.pathname;
     const method = (req.method || 'GET').toUpperCase();
 
+    // SEO: robots.txt and dynamic XML sitemap for Google Search Console
+    if (method === 'GET' && pathname === '/robots.txt') {
+      const origin = process.env.PUBLIC_SITE_URL || `https://${req.headers.host || 'farmov.in'}`;
+      const body = [
+        'User-agent: *',
+        'Allow: /',
+        'Disallow: /admin',
+        'Disallow: /api/admin/',
+        '',
+        `Sitemap: ${origin.replace(/\/+$/, '')}/sitemap.xml`,
+        ''
+      ].join('\n');
+      res.writeHead(200, {
+        ...SECURITY_HEADERS,
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'public, max-age=3600'
+      });
+      return res.end(body);
+    }
+
+    if (method === 'GET' && pathname === '/sitemap.xml') {
+      const origin = (process.env.PUBLIC_SITE_URL || `https://${req.headers.host || 'farmov.in'}`).replace(/\/+$/, '');
+      const today = new Date().toISOString().slice(0, 10);
+      const urls = [
+        { loc: '/', changefreq: 'daily', priority: '1.0' },
+        { loc: '/find-property', changefreq: 'weekly', priority: '0.9' },
+        { loc: '/sell-property', changefreq: 'weekly', priority: '0.9' },
+        { loc: '/ai-quiz', changefreq: 'weekly', priority: '0.85' },
+        { loc: '/how-we-work', changefreq: 'monthly', priority: '0.8' },
+        { loc: '/joint-venture', changefreq: 'weekly', priority: '0.85' },
+        { loc: '/commission-policy', changefreq: 'monthly', priority: '0.7' },
+        { loc: '/contact', changefreq: 'monthly', priority: '0.8' }
+      ];
+      const xml = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+        ...urls.map(
+          (u) =>
+            `  <url><loc>${origin}${u.loc}</loc><lastmod>${today}</lastmod><changefreq>${u.changefreq}</changefreq><priority>${u.priority}</priority></url>`
+        ),
+        '</urlset>'
+      ].join('\n');
+      res.writeHead(200, {
+        ...SECURITY_HEADERS,
+        'Content-Type': 'application/xml; charset=utf-8',
+        'Cache-Control': 'public, max-age=3600'
+      });
+      return res.end(xml);
+    }
+
     // Health check
     if (method === 'GET' && pathname === '/api/health') {
       const store = await getStore();
