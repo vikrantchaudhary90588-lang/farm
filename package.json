@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "main": "src/server.js",
   "description": "FARMOV – Premium Real Estate Platform Website & Admin Dashboard (Supabase Powered)",
   "scripts": {
     "start": "node src/server.js"
