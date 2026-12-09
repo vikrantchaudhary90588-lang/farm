@@ -254,6 +254,94 @@ const SPA_ROUTES = new Set([
   '/commission-policy'
 ]);
 
+const ROUTE_SEO = {
+  '/find-property': {
+    title: 'Find Property, Commercial, Residential & Agricultural Land | FARMOV India',
+    description:
+      'Submit your commercial, residential, plot, or agricultural land requirement across Jewar, Noida, Amausi Lucknow, Delhi NCR, Dehradun, Rishikesh & India.'
+  },
+  '/sell-property': {
+    title: 'Sell Property, Plots & Agricultural Land Verified Desk | FARMOV India',
+    description:
+      'List your commercial plot, residential estate, or agricultural land parcel with FARMOV for verified buyer and corporate investor outreach across India.'
+  },
+  '/ai-quiz': {
+    title: 'AI Property Match Quiz — Compare Commercial, Residential & Land | FARMOV',
+    description:
+      'Answer 5 quick questions to match and compare verified commercial, residential, and agricultural plots across Uttar Pradesh, Delhi, NCR, and Uttarakhand.'
+  },
+  '/how-we-work': {
+    title: 'How FARMOV Works — Verified Property & Joint Venture Advisory',
+    description:
+      'Discover how FARMOV verifies commercial, residential, and land listings, connects buyers and sellers, and structures transparent 2% deals.'
+  },
+  '/joint-venture': {
+    title: 'Real Estate Joint Venture (JV) Land Opportunities | FARMOV India',
+    description:
+      'Connect landowners with builders, developers, and institutional investors for township, commercial, and plotted Joint Ventures across India.'
+  },
+  '/commission-policy': {
+    title: 'FARMOV Commission Policy — Transparent 2% Real Estate Advisory',
+    description:
+      'FARMOV charges a clear 2% commission on successful real estate deal completion across commercial, residential, land, and Joint Venture mandates.'
+  },
+  '/contact': {
+    title: 'Contact FARMOV Real Estate Desk (+917535905819) | India',
+    description:
+      'Reach FARMOV via WhatsApp, phone (+917535905819), or email (contact@farmov.in) for property enquiries across UP, Delhi, NCR, Uttarakhand & India.'
+  }
+};
+
+function escapeHtmlAttr(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function sendSpaHtml(res, pathname, req) {
+  const indexPath = path.join(PUBLIC_DIR, 'index.html');
+  const routeSeo = ROUTE_SEO[pathname];
+  if (!routeSeo) {
+    return sendFile(res, indexPath, req.headers);
+  }
+  const origin = (process.env.PUBLIC_SITE_URL || `https://${req.headers.host || 'farmov.in'}`).replace(/\/+$/, '');
+  const canonicalUrl = `${origin}${pathname}`;
+  let html = fs.readFileSync(indexPath, 'utf8');
+  html = html
+    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtmlAttr(routeSeo.title)}</title>`)
+    .replace(
+      /<meta\s+name="description"\s+content="[^"]*"\s*\/>/i,
+      `<meta name="description" content="${escapeHtmlAttr(routeSeo.description)}" />`
+    )
+    .replace(
+      /<link\s+rel="canonical"\s+href="[^"]*"\s*\/>/i,
+      `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`
+    )
+    .replace(
+      /<meta\s+property="og:title"\s+content="[^"]*"\s*\/>/i,
+      `<meta property="og:title" content="${escapeHtmlAttr(routeSeo.title)}" />`
+    )
+    .replace(
+      /<meta\s+property="og:description"\s+content="[^"]*"\s*\/>/i,
+      `<meta property="og:description" content="${escapeHtmlAttr(routeSeo.description)}" />`
+    )
+    .replace(
+      /<meta\s+property="og:url"\s+content="[^"]*"\s*\/>/i,
+      `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`
+    );
+
+  const buf = Buffer.from(html, 'utf8');
+  res.writeHead(200, {
+    ...SECURITY_HEADERS,
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': buf.length,
+    'Cache-Control': 'no-cache, must-revalidate'
+  });
+  return res.end(buf);
+}
+
 const ENQUIRY_TABLE_MAP = {
   find: { table: 'find_enquiries', statuses: ['New', 'In Review', 'Matched', 'Contacted', 'Closed'] },
   sell: {
@@ -1246,7 +1334,7 @@ const server = http.createServer(async (req, res) => {
         return sendFile(res, path.join(PUBLIC_DIR, 'admin.html'), req.headers);
       }
       if (SPA_ROUTES.has(pathname)) {
-        return sendFile(res, path.join(PUBLIC_DIR, 'index.html'), req.headers);
+        return sendSpaHtml(res, pathname, req);
       }
       const target = resolveSafePath(PUBLIC_DIR, pathname);
       if (target && fs.existsSync(target) && fs.statSync(target).isFile()) {
