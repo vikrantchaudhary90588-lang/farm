@@ -1,4 +1,5 @@
 import './env.js';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -41,9 +42,70 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2'
 };
 
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
+};
+
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const MAX_LOGIN_ATTEMPTS = 5;
+const loginFailures = new Map();
+
+function getClientIp(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const realIp = String(req.headers['x-real-ip'] || '').trim();
+  return fwd || realIp || req.socket?.remoteAddress || 'unknown';
+}
+
+function isLoginRateLimited(ip) {
+  const now = Date.now();
+  const entry = loginFailures.get(ip);
+  if (!entry) return { blocked: false, retryAfterSec: 0 };
+  if (now > entry.resetAt) {
+    loginFailures.delete(ip);
+    return { blocked: false, retryAfterSec: 0 };
+  }
+  if (entry.count >= MAX_LOGIN_ATTEMPTS) {
+    return { blocked: true, retryAfterSec: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) };
+  }
+  return { blocked: false, retryAfterSec: 0 };
+}
+
+function recordLoginFailure(ip) {
+  const now = Date.now();
+  if (loginFailures.size > 5000) {
+    for (const [k, v] of loginFailures) {
+      if (now > v.resetAt) loginFailures.delete(k);
+    }
+  }
+  const existing = loginFailures.get(ip);
+  if (!existing || now > existing.resetAt) {
+    loginFailures.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+  } else {
+    existing.count += 1;
+  }
+}
+
+function timingSafeTextEqual(a, b) {
+  if (!a || !b) return false;
+  const hashA = crypto.createHash('sha256').update(String(a)).digest();
+  const hashB = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function buildAdminCookie(req, token, maxAgeSeconds) {
+  const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  const isHttps = proto.includes('https') || Boolean(req.socket?.encrypted);
+  const secureFlag = isHttps ? '; Secure' : '';
+  return `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}${secureFlag}`;
+}
+
 function sendJson(res, status, data, extraHeaders = {}) {
   const payload = JSON.stringify(data);
   res.writeHead(status, {
+    ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     ...extraHeaders
@@ -64,6 +126,7 @@ function sendFile(res, filePath, reqHeaders = {}) {
       const end = match[2] ? Math.min(Number(match[2]), stat.size - 1) : stat.size - 1;
       if (start <= end && start < stat.size) {
         res.writeHead(206, {
+          ...SECURITY_HEADERS,
           'Content-Type': mimeType,
           'Content-Range': `bytes ${start}-${end}/${stat.size}`,
           'Accept-Ranges': 'bytes',
@@ -76,6 +139,7 @@ function sendFile(res, filePath, reqHeaders = {}) {
   }
 
   res.writeHead(200, {
+    ...SECURITY_HEADERS,
     'Content-Type': mimeType,
     'Content-Length': stat.size,
     'Accept-Ranges': 'bytes',
@@ -525,6 +589,17 @@ const server = http.createServer(async (req, res) => {
 
     // Admin Login (supports password-only login or optional username/email + password)
     if (method === 'POST' && pathname === '/api/admin/login') {
+      const clientIp = getClientIp(req);
+      const limit = isLoginRateLimited(clientIp);
+      if (limit.blocked) {
+        return sendJson(
+          res,
+          429,
+          { error: 'Too many failed login attempts. Please wait 15 minutes before trying again.' },
+          { 'Retry-After': String(limit.retryAfterSec) }
+        );
+      }
+
       const store = await getStore();
       const body = await readJsonBody(req);
       const identifier = sanitizeText(body.username || body.email || '', 160);
@@ -532,7 +607,7 @@ const server = http.createServer(async (req, res) => {
 
       let adminRow = null;
       const envPass = process.env.FARMOV_ADMIN_PASSWORD ? String(process.env.FARMOV_ADMIN_PASSWORD) : '';
-      const envMatch = envPass && password && password === envPass;
+      const envMatch = envPass && password ? timingSafeTextEqual(password, envPass) : false;
 
       if (identifier) {
         const candidate = await store.getAdminByIdentifier(identifier);
@@ -547,16 +622,18 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (!adminRow) {
+        recordLoginFailure(clientIp);
         return sendJson(res, 401, { error: 'Invalid administrator password.' });
       }
 
+      loginFailures.delete(clientIp);
       const token = signSessionToken({ id: adminRow.id, username: adminRow.username, email: adminRow.email });
       return sendJson(
         res,
         200,
         { ok: true, admin: { id: adminRow.id, username: adminRow.username, email: adminRow.email } },
         {
-          'Set-Cookie': `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${60 * 60 * 24 * 7}`
+          'Set-Cookie': buildAdminCookie(req, token, 60 * 60 * 24 * 7)
         }
       );
     }
@@ -566,7 +643,7 @@ const server = http.createServer(async (req, res) => {
         res,
         200,
         { ok: true },
-        { 'Set-Cookie': `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0` }
+        { 'Set-Cookie': buildAdminCookie(req, '', 0) }
       );
     }
 
