@@ -49,7 +49,7 @@ const SECURITY_HEADERS = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
 };
 
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_WINDOW_MS = 2 * 60 * 60 * 1000;
 const MAX_LOGIN_ATTEMPTS = 5;
 const loginFailures = new Map();
 
@@ -595,7 +595,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(
           res,
           429,
-          { error: 'Too many failed login attempts. Please wait 15 minutes before trying again.' },
+          { error: 'Too many failed login attempts. Please wait 2 hours before trying again.' },
           { 'Retry-After': String(limit.retryAfterSec) }
         );
       }
