@@ -12,7 +12,7 @@ import {
 } from './auth.js';
 import { hydrateProperty, hydrateRegion, safeParseJsonArray, slugify } from './db.js';
 import { parseMultipartForm, readRequestBody } from './multipart.js';
-import { store } from './store.js';
+import { getConfiguredStorageMode, getStore } from './store.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -121,7 +121,7 @@ function parseJsonArrayField(raw, fallback = []) {
   return parsed.length ? parsed : fallback;
 }
 
-async function handleMultipartUpload(req, kind) {
+async function handleMultipartUpload(req, kind, store) {
   if (store.mode === 'supabase') {
     const parsed = await parseMultipartForm(req, { memoryOnly: true });
     const photos = [];
@@ -207,6 +207,7 @@ const server = http.createServer(async (req, res) => {
 
     // Health check
     if (method === 'GET' && pathname === '/api/health') {
+      const store = await getStore();
       await store.healthCheck();
       return sendJson(res, 200, {
         ok: true,
@@ -218,6 +219,7 @@ const server = http.createServer(async (req, res) => {
 
     // Public bootstrap: settings + published properties + active location regions
     if (method === 'GET' && pathname === '/api/public/bootstrap') {
+      const store = await getStore();
       const [settings, rows, regionRows] = await Promise.all([
         store.getSettingsMap(),
         store.getPublishedProperties(),
@@ -232,6 +234,7 @@ const server = http.createServer(async (req, res) => {
 
     // Public published properties with optional filters
     if (method === 'GET' && pathname === '/api/properties') {
+      const store = await getStore();
       const category = parsedUrl.searchParams.get('category');
       const city = parsedUrl.searchParams.get('city');
       const search = parsedUrl.searchParams.get('search');
@@ -246,6 +249,7 @@ const server = http.createServer(async (req, res) => {
 
     // AI Property Search & Match Recommendation Engine
     if (method === 'POST' && pathname === '/api/ai-match') {
+      const store = await getStore();
       const body = await readJsonBody(req);
       const intent = sanitizeText(body.intent || 'All', 60);
       const region = sanitizeText(body.region || 'All Over India', 100);
@@ -371,6 +375,7 @@ const server = http.createServer(async (req, res) => {
 
     // Public Find Property submission
     if (method === 'POST' && pathname === '/api/enquiries/find') {
+      const store = await getStore();
       const body = await readJsonBody(req);
       const buyer_name = sanitizeText(body.buyer_name, 160);
       const required_area = sanitizeText(body.required_area, 160);
@@ -402,12 +407,13 @@ const server = http.createServer(async (req, res) => {
 
     // Public Sell Property submission (NEVER auto-published)
     if (method === 'POST' && pathname === '/api/enquiries/sell') {
+      const store = await getStore();
       let fields = {};
       let uploadedPhotos = [];
       const contentType = req.headers['content-type'] || '';
 
       if (contentType.includes('multipart/form-data')) {
-        const parsed = await handleMultipartUpload(req, 'sell');
+        const parsed = await handleMultipartUpload(req, 'sell', store);
         fields = parsed.fields;
         uploadedPhotos = parsed.photos;
       } else {
@@ -456,6 +462,7 @@ const server = http.createServer(async (req, res) => {
 
     // Public Joint Venture enquiry
     if (method === 'POST' && pathname === '/api/enquiries/jv') {
+      const store = await getStore();
       const body = await readJsonBody(req);
       const name_company = sanitizeText(body.name_company, 180);
       const contact_number = sanitizeText(body.contact_number, 40);
@@ -487,6 +494,7 @@ const server = http.createServer(async (req, res) => {
 
     // Public Contact Us enquiry
     if (method === 'POST' && pathname === '/api/enquiries/contact') {
+      const store = await getStore();
       const body = await readJsonBody(req);
       const name = sanitizeText(body.name, 160);
       const phone_or_whatsapp = sanitizeText(body.phone_or_whatsapp, 50);
@@ -516,6 +524,7 @@ const server = http.createServer(async (req, res) => {
 
     // Admin Login (supports password-only login or optional username/email + password)
     if (method === 'POST' && pathname === '/api/admin/login') {
+      const store = await getStore();
       const body = await readJsonBody(req);
       const identifier = sanitizeText(body.username || body.email || '', 160);
       const password = String(body.password || '');
@@ -565,6 +574,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith('/api/admin/')) {
       const admin = requireAdmin(req, res);
       if (!admin) return;
+      const store = await getStore();
 
       if (method === 'GET' && pathname === '/api/admin/dashboard') {
         const [propRows, regionRows, findEnquiries, sellRows, jvEnquiries, contactEnquiries, settings] =
@@ -628,7 +638,7 @@ const server = http.createServer(async (req, res) => {
         let uploadedVideos = [];
 
         if (contentType.includes('multipart/form-data')) {
-          const parsed = await handleMultipartUpload(req, 'property');
+          const parsed = await handleMultipartUpload(req, 'property', store);
           fields = parsed.fields;
           uploadedPhotos = parsed.photos;
           uploadedVideos = parsed.videos;
@@ -704,7 +714,7 @@ const server = http.createServer(async (req, res) => {
         let uploadedVideos = [];
 
         if (contentType.includes('multipart/form-data')) {
-          const parsed = await handleMultipartUpload(req, 'property');
+          const parsed = await handleMultipartUpload(req, 'property', store);
           fields = parsed.fields;
           uploadedPhotos = parsed.photos;
           uploadedVideos = parsed.videos;
@@ -1128,5 +1138,8 @@ const server = http.createServer(async (req, res) => {
 const HOST = process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
 
 server.listen(PORT, HOST, () => {
-  console.log(`FARMOV platform server listening on http://${HOST}:${PORT} (storage: ${store.mode})`);
+  console.log(`FARMOV platform server listening on http://${HOST}:${PORT} (storage: ${getConfiguredStorageMode()})`);
+  getStore().catch((err) => {
+    console.error('[FARMOV Store Init Error]', err);
+  });
 });
