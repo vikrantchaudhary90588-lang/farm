@@ -1,0 +1,1132 @@
+import './env.js';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  COOKIE_NAME,
+  getAdminFromRequest,
+  hashPassword,
+  signSessionToken,
+  verifyPassword
+} from './auth.js';
+import { hydrateProperty, hydrateRegion, safeParseJsonArray, slugify } from './db.js';
+import { parseMultipartForm, readRequestBody } from './multipart.js';
+import { store } from './store.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, '..');
+const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
+const UPLOADS_DIR = path.join(ROOT_DIR, 'uploads');
+
+const PORT = Number(process.env.PORT || 4050);
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.gif': 'image/gif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2'
+};
+
+function sendJson(res, status, data, extraHeaders = {}) {
+  const payload = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders
+  });
+  res.end(payload);
+}
+
+function sendFile(res, filePath, reqHeaders = {}) {
+  const ext = path.extname(filePath).toLowerCase();
+  const mimeType = MIME_TYPES[ext] || 'application/octet-stream';
+  const stat = fs.statSync(filePath);
+
+  // Support byte-range streaming for uploaded property videos
+  if (reqHeaders.range && (mimeType.startsWith('video/') || stat.size > 1024 * 1024)) {
+    const match = reqHeaders.range.match(/bytes=(\d+)-(\d*)/);
+    if (match) {
+      const start = Number(match[1]);
+      const end = match[2] ? Math.min(Number(match[2]), stat.size - 1) : stat.size - 1;
+      if (start <= end && start < stat.size) {
+        res.writeHead(206, {
+          'Content-Type': mimeType,
+          'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': end - start + 1
+        });
+        fs.createReadStream(filePath, { start, end }).pipe(res);
+        return;
+      }
+    }
+  }
+
+  res.writeHead(200, {
+    'Content-Type': mimeType,
+    'Content-Length': stat.size,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': ['.html', '.css', '.js', '.png'].includes(ext)
+      ? 'no-cache, must-revalidate'
+      : 'public, max-age=3600'
+  });
+  fs.createReadStream(filePath).pipe(res);
+}
+
+async function readJsonBody(req) {
+  const buf = await readRequestBody(req, 2 * 1024 * 1024);
+  const text = buf.toString('utf8').trim();
+  if (!text) return {};
+  return JSON.parse(text);
+}
+
+function sanitizeText(val, maxLen = 2000) {
+  return String(val ?? '').trim().slice(0, maxLen);
+}
+
+function buildMapsUrl(mapsUrlInput, latitude, longitude, location) {
+  const cleanUrl = sanitizeText(mapsUrlInput, 1000);
+  if (cleanUrl && /^https?:\/\//i.test(cleanUrl)) {
+    return cleanUrl;
+  }
+  const lat = sanitizeText(latitude, 40);
+  const lng = sanitizeText(longitude, 40);
+  if (lat && lng) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${lat},${lng}`)}`;
+  }
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(location || 'India')}`;
+}
+
+function normalizeCategory(raw) {
+  const val = sanitizeText(raw, 40).toLowerCase();
+  if (val.includes('commercial')) return 'Commercial';
+  if (val.includes('residential')) return 'Residential';
+  return 'Lands';
+}
+
+function parseJsonArrayField(raw, fallback = []) {
+  const parsed = safeParseJsonArray(raw);
+  return parsed.length ? parsed : fallback;
+}
+
+async function handleMultipartUpload(req, kind) {
+  if (store.mode === 'supabase') {
+    const parsed = await parseMultipartForm(req, { memoryOnly: true });
+    const photos = [];
+    const videos = [];
+    for (const file of parsed.files.photos || []) {
+      photos.push(await store.saveUploadedFile(kind, file));
+    }
+    for (const file of parsed.files.videos || []) {
+      videos.push(await store.saveUploadedFile(kind, file));
+    }
+    return { fields: parsed.fields, photos, videos };
+  }
+
+  const dirs =
+    kind === 'sell'
+      ? {
+          images: path.join(UPLOADS_DIR, 'sell-submissions'),
+          default: path.join(UPLOADS_DIR, 'sell-submissions'),
+          imagesUrlPrefix: '/uploads/sell-submissions',
+          defaultUrlPrefix: '/uploads/sell-submissions'
+        }
+      : {
+          images: path.join(UPLOADS_DIR, 'properties'),
+          videos: path.join(UPLOADS_DIR, 'videos'),
+          default: path.join(UPLOADS_DIR, 'properties'),
+          imagesUrlPrefix: '/uploads/properties',
+          videosUrlPrefix: '/uploads/videos',
+          defaultUrlPrefix: '/uploads/properties'
+        };
+  const parsed = await parseMultipartForm(req, dirs);
+  return {
+    fields: parsed.fields,
+    photos: (parsed.files.photos || []).map((f) => f.url),
+    videos: (parsed.files.videos || []).map((f) => f.url)
+  };
+}
+
+function requireAdmin(req, res) {
+  const admin = getAdminFromRequest(req);
+  if (!admin) {
+    sendJson(res, 401, { error: 'Unauthorized. Please sign in as a FARMOV administrator.' });
+    return null;
+  }
+  return admin;
+}
+
+function resolveSafePath(baseDir, urlPath) {
+  const decoded = decodeURIComponent(urlPath);
+  const rel = decoded.replace(/^\/+/, '');
+  const resolved = path.resolve(baseDir, rel);
+  if (resolved !== baseDir && !resolved.startsWith(baseDir + path.sep)) {
+    return null;
+  }
+  return resolved;
+}
+
+const SPA_ROUTES = new Set([
+  '/',
+  '/find-property',
+  '/sell-property',
+  '/how-we-work',
+  '/contact',
+  '/ai-quiz',
+  '/joint-venture',
+  '/commission-policy'
+]);
+
+const ENQUIRY_TABLE_MAP = {
+  find: { table: 'find_enquiries', statuses: ['New', 'In Review', 'Matched', 'Contacted', 'Closed'] },
+  sell: {
+    table: 'sell_submissions',
+    statuses: ['Pending Verification', 'Under Review', 'Verified', 'Listed', 'Declined']
+  },
+  jv: { table: 'jv_enquiries', statuses: ['New', 'In Discussion', 'Site Evaluation', 'Closed'] },
+  contact: { table: 'contact_enquiries', statuses: ['New', 'Replied', 'Closed'] }
+};
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const pathname = parsedUrl.pathname;
+    const method = (req.method || 'GET').toUpperCase();
+
+    // Health check
+    if (method === 'GET' && pathname === '/api/health') {
+      await store.healthCheck();
+      return sendJson(res, 200, {
+        ok: true,
+        service: 'farmov-platform',
+        storage: store.mode,
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    // Public bootstrap: settings + published properties + active location regions
+    if (method === 'GET' && pathname === '/api/public/bootstrap') {
+      const [settings, rows, regionRows] = await Promise.all([
+        store.getSettingsMap(),
+        store.getPublishedProperties(),
+        store.getActiveRegions()
+      ]);
+      return sendJson(res, 200, {
+        settings,
+        properties: rows.map(hydrateProperty),
+        regions: regionRows.map(hydrateRegion)
+      });
+    }
+
+    // Public published properties with optional filters
+    if (method === 'GET' && pathname === '/api/properties') {
+      const category = parsedUrl.searchParams.get('category');
+      const city = parsedUrl.searchParams.get('city');
+      const search = parsedUrl.searchParams.get('search');
+
+      const rows = await store.getPublishedProperties({
+        category: category && category !== 'All' ? normalizeCategory(category) : undefined,
+        city,
+        search
+      });
+      return sendJson(res, 200, { properties: rows.map(hydrateProperty) });
+    }
+
+    // AI Property Search & Match Recommendation Engine
+    if (method === 'POST' && pathname === '/api/ai-match') {
+      const body = await readJsonBody(req);
+      const intent = sanitizeText(body.intent || 'All', 60);
+      const region = sanitizeText(body.region || 'All Over India', 100);
+      const scale = sanitizeText(body.scale || 'flexible', 40);
+      const connectivity = sanitizeText(body.connectivity || 'any', 60);
+      const timeline = sanitizeText(body.timeline || 'flexible', 60);
+
+      const [propRows, regionRows] = await Promise.all([
+        store.getPublishedProperties(),
+        store.getActiveRegions()
+      ]);
+      const allProps = propRows.map(hydrateProperty);
+      const regions = regionRows.map(hydrateRegion);
+
+      const regionObj = regions.find((r) => r.name.toLowerCase() === region.toLowerCase());
+      const regionKeywords = regionObj && !regionObj.is_all_regions
+        ? String(regionObj.keywords || '')
+            .split(',')
+            .map((k) => k.trim().toLowerCase())
+            .filter(Boolean)
+        : [];
+
+      const scored = allProps.map((prop) => {
+        let score = 38;
+        const reasons = [];
+        const hay = `${prop.title} ${prop.sub_type} ${prop.city} ${prop.state} ${prop.location} ${prop.total_area} ${prop.road_connectivity} ${prop.nearby_locations} ${prop.description}`.toLowerCase();
+
+        // 1. Intent / Category match
+        if (intent === 'Joint Venture') {
+          if (prop.category === 'Lands' || /joint venture|jv|township|development|co-develop/.test(hay)) {
+            score += 34;
+            reasons.push('Ideal parcel profile for Joint Venture or co-development');
+          } else if (prop.category === 'Commercial') {
+            score += 22;
+            reasons.push('Commercial asset suitable for structured development partnership');
+          } else {
+            score += 8;
+          }
+        } else if (intent === 'All' || prop.category.toLowerCase() === intent.toLowerCase()) {
+          score += 34;
+          reasons.push(`Exact match for ${prop.category} category`);
+        } else if (intent === 'Agricultural' && prop.category === 'Lands') {
+          score += 34;
+          reasons.push('Matches Lands & Agricultural category');
+        }
+
+        // 2. Region match
+        if (!region || region === 'All Over India' || regionObj?.is_all_regions) {
+          score += 14;
+          reasons.push('Verified pan-India portfolio availability');
+        } else {
+          const regionHay = `${prop.state} ${prop.city} ${prop.location}`.toLowerCase();
+          const matchedRegion =
+            regionKeywords.length > 0
+              ? regionKeywords.some((kw) => regionHay.includes(kw))
+              : regionHay.includes(region.toLowerCase());
+          if (matchedRegion) {
+            score += 22;
+            reasons.push(`Located in your target region (${region})`);
+          }
+        }
+
+        // 3. Area / Scale match
+        const areaText = `${prop.total_area} ${prop.dimensions}`.toLowerCase();
+        const acreMatch = areaText.match(/([\d.]+)\s*acre/);
+        const sqftMatch = areaText.replace(/,/g, '').match(/([\d.]+)\s*sq\.?\s*ft/);
+        const acres = acreMatch ? Number(acreMatch[1]) : sqftMatch ? Number(sqftMatch[1]) / 43560 : null;
+
+        if (scale === 'flexible') {
+          score += 6;
+        } else if (scale === 'compact' && acres !== null && acres <= 1.2) {
+          score += 10;
+          reasons.push(`Fits boutique/compact scale (${prop.total_area})`);
+        } else if (scale === 'mid' && acres !== null && acres > 0.5 && acres <= 7) {
+          score += 10;
+          reasons.push(`Well-sized mid-scale footprint (${prop.total_area})`);
+        } else if (scale === 'large' && acres !== null && acres >= 5) {
+          score += 10;
+          reasons.push(`Large contiguous holding (${prop.total_area})`);
+        }
+
+        // 4. Connectivity / Use-Case match
+        const connRules = {
+          expressway: {
+            regex: /expressway|highway|service road|peripheral|logistics|corridor/,
+            label: 'Direct expressway / highway road connectivity'
+          },
+          metro: {
+            regex: /metro|it park|corporate|retail|sector|commercial|airport/,
+            label: 'Prime metro / corporate hub proximity'
+          },
+          scenic: {
+            regex: /foothill|himalayan|villa|retreat|eco|valley|enclave|gated/,
+            label: 'Scenic foothill / luxury residential setting'
+          },
+          agricultural: {
+            regex: /agricultural|fertile|khatauni|farming|natural|acre|land/,
+            label: 'Verified clear revenue & agricultural land profile'
+          }
+        };
+        if (connRules[connectivity] && connRules[connectivity].regex.test(hay)) {
+          score += 10;
+          reasons.push(connRules[connectivity].label);
+        }
+
+        const clamped = Math.min(99, Math.max(58, score));
+        return {
+          ...prop,
+          matchScore: clamped,
+          matchReasons: reasons.length ? reasons.slice(0, 3) : ['Verified FARMOV listing available for immediate advisory']
+        };
+      });
+
+      scored.sort((a, b) => b.matchScore - a.matchScore || (b.featured ? 1 : 0) - (a.featured ? 1 : 0));
+
+      return sendJson(res, 200, {
+        ok: true,
+        criteria: { intent, region, scale, connectivity, timeline },
+        totalEvaluated: allProps.length,
+        matches: scored.slice(0, 4)
+      });
+    }
+
+    // Public Find Property submission
+    if (method === 'POST' && pathname === '/api/enquiries/find') {
+      const body = await readJsonBody(req);
+      const buyer_name = sanitizeText(body.buyer_name, 160);
+      const required_area = sanitizeText(body.required_area, 160);
+      const preferred_location = sanitizeText(body.preferred_location, 200);
+      const property_type = sanitizeText(body.property_type, 60);
+      const whatsapp_number = sanitizeText(body.whatsapp_number, 40);
+      const additional_requirements = sanitizeText(body.additional_requirements, 2000);
+
+      if (!buyer_name || !required_area || !preferred_location || !property_type || !whatsapp_number) {
+        return sendJson(res, 400, { error: 'Please complete all required Buyer Requirement fields.' });
+      }
+
+      const created = await store.createEnquiry('find_enquiries', {
+        buyer_name,
+        required_area,
+        preferred_location,
+        property_type,
+        whatsapp_number,
+        additional_requirements
+      });
+
+      return sendJson(res, 201, {
+        ok: true,
+        id: Number(created.id),
+        reference: `FMV-FIND-${String(created.id).padStart(4, '0')}`,
+        message: 'Your property requirement has been securely submitted to the FARMOV advisory team.'
+      });
+    }
+
+    // Public Sell Property submission (NEVER auto-published)
+    if (method === 'POST' && pathname === '/api/enquiries/sell') {
+      let fields = {};
+      let uploadedPhotos = [];
+      const contentType = req.headers['content-type'] || '';
+
+      if (contentType.includes('multipart/form-data')) {
+        const parsed = await handleMultipartUpload(req, 'sell');
+        fields = parsed.fields;
+        uploadedPhotos = parsed.photos;
+      } else {
+        fields = await readJsonBody(req);
+      }
+
+      const seller_name = sanitizeText(fields.seller_name, 160);
+      const property_area = sanitizeText(fields.property_area, 160);
+      const property_location = sanitizeText(fields.property_location, 220);
+      const property_type = sanitizeText(fields.property_type, 60);
+      const dispute_status = sanitizeText(fields.dispute_status, 100);
+      const whatsapp_number = sanitizeText(fields.whatsapp_number, 40);
+      const additional_details = sanitizeText(fields.additional_details, 2500);
+
+      if (
+        !seller_name ||
+        !property_area ||
+        !property_location ||
+        !property_type ||
+        !dispute_status ||
+        !whatsapp_number
+      ) {
+        return sendJson(res, 400, { error: 'Please complete all required Sell Property fields.' });
+      }
+
+      const created = await store.createEnquiry('sell_submissions', {
+        seller_name,
+        property_area,
+        property_location,
+        property_type,
+        dispute_status,
+        whatsapp_number,
+        photos_json: uploadedPhotos,
+        additional_details
+      });
+
+      return sendJson(res, 201, {
+        ok: true,
+        id: Number(created.id),
+        reference: `FMV-SELL-${String(created.id).padStart(4, '0')}`,
+        photos_uploaded: uploadedPhotos.length,
+        message:
+          'Your property submission has been delivered to FARMOV administration for verification. Listings are published only after admin verification.'
+      });
+    }
+
+    // Public Joint Venture enquiry
+    if (method === 'POST' && pathname === '/api/enquiries/jv') {
+      const body = await readJsonBody(req);
+      const name_company = sanitizeText(body.name_company, 180);
+      const contact_number = sanitizeText(body.contact_number, 40);
+      const location = sanitizeText(body.location, 220);
+      const land_area = sanitizeText(body.land_area, 160);
+      const jv_type = sanitizeText(body.jv_type, 100);
+      const additional_details = sanitizeText(body.additional_details, 2500);
+
+      if (!name_company || !contact_number || !location || !land_area || !jv_type) {
+        return sendJson(res, 400, { error: 'Please complete all required Joint Venture enquiry fields.' });
+      }
+
+      const created = await store.createEnquiry('jv_enquiries', {
+        name_company,
+        contact_number,
+        location,
+        land_area,
+        jv_type,
+        additional_details
+      });
+
+      return sendJson(res, 201, {
+        ok: true,
+        id: Number(created.id),
+        reference: `FMV-JV-${String(created.id).padStart(4, '0')}`,
+        message: 'Your Joint Venture enquiry has been received by the FARMOV JV Desk.'
+      });
+    }
+
+    // Public Contact Us enquiry
+    if (method === 'POST' && pathname === '/api/enquiries/contact') {
+      const body = await readJsonBody(req);
+      const name = sanitizeText(body.name, 160);
+      const phone_or_whatsapp = sanitizeText(body.phone_or_whatsapp, 50);
+      const email = sanitizeText(body.email, 160);
+      const subject = sanitizeText(body.subject || 'General Enquiry', 160);
+      const message = sanitizeText(body.message, 2500);
+
+      if (!name || !phone_or_whatsapp || !message) {
+        return sendJson(res, 400, { error: 'Please provide your name, phone/WhatsApp number, and message.' });
+      }
+
+      const created = await store.createEnquiry('contact_enquiries', {
+        name,
+        phone_or_whatsapp,
+        email,
+        subject,
+        message
+      });
+
+      return sendJson(res, 201, {
+        ok: true,
+        id: Number(created.id),
+        reference: `FMV-CNT-${String(created.id).padStart(4, '0')}`,
+        message: 'Thank you for contacting FARMOV. Our team will respond shortly.'
+      });
+    }
+
+    // Admin Login (supports password-only login or optional username/email + password)
+    if (method === 'POST' && pathname === '/api/admin/login') {
+      const body = await readJsonBody(req);
+      const identifier = sanitizeText(body.username || body.email || '', 160);
+      const password = String(body.password || '');
+
+      let adminRow = null;
+      if (identifier) {
+        const candidate = await store.getAdminByIdentifier(identifier);
+        if (candidate && verifyPassword(password, candidate.salt, candidate.password_hash)) {
+          adminRow = candidate;
+        }
+      } else if (password) {
+        const allAdmins = await store.getAllAdmins();
+        adminRow = allAdmins.find((row) => verifyPassword(password, row.salt, row.password_hash)) || null;
+      }
+
+      if (!adminRow) {
+        return sendJson(res, 401, { error: 'Invalid administrator password.' });
+      }
+
+      const token = signSessionToken({ id: adminRow.id, username: adminRow.username, email: adminRow.email });
+      return sendJson(
+        res,
+        200,
+        { ok: true, admin: { id: adminRow.id, username: adminRow.username, email: adminRow.email } },
+        {
+          'Set-Cookie': `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${60 * 60 * 24 * 7}`
+        }
+      );
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/logout') {
+      return sendJson(
+        res,
+        200,
+        { ok: true },
+        { 'Set-Cookie': `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0` }
+      );
+    }
+
+    if (method === 'GET' && pathname === '/api/admin/session') {
+      const admin = getAdminFromRequest(req);
+      if (!admin) return sendJson(res, 200, { authenticated: false });
+      return sendJson(res, 200, { authenticated: true, admin: { username: admin.username, email: admin.email } });
+    }
+
+    // Protected Admin Routes
+    if (pathname.startsWith('/api/admin/')) {
+      const admin = requireAdmin(req, res);
+      if (!admin) return;
+
+      if (method === 'GET' && pathname === '/api/admin/dashboard') {
+        const [propRows, regionRows, findEnquiries, sellRows, jvEnquiries, contactEnquiries, settings] =
+          await Promise.all([
+            store.getAllProperties(),
+            store.getAllRegions(),
+            store.getEnquiries('find_enquiries'),
+            store.getEnquiries('sell_submissions'),
+            store.getEnquiries('jv_enquiries'),
+            store.getEnquiries('contact_enquiries'),
+            store.getSettingsMap()
+          ]);
+        const properties = propRows.map(hydrateProperty);
+        const regions = regionRows.map(hydrateRegion);
+        const sellSubmissions = sellRows.map((row) => ({
+          ...row,
+          photos: parseJsonArrayField(row.photos_json)
+        }));
+
+        return sendJson(res, 200, {
+          admin: { username: admin.username, email: admin.email },
+          settings,
+          stats: {
+            totalProperties: properties.length,
+            publishedProperties: properties.filter((p) => p.is_published).length,
+            activeRegions: regions.filter((r) => r.is_active).length,
+            findCount: findEnquiries.length,
+            sellCount: sellSubmissions.length,
+            jvCount: jvEnquiries.length,
+            contactCount: contactEnquiries.length
+          },
+          properties,
+          regions,
+          findEnquiries,
+          sellSubmissions,
+          jvEnquiries,
+          contactEnquiries
+        });
+      }
+
+      const sellMediaMatch = pathname.match(/^\/api\/admin\/storage\/sell-submissions\/([^/]+)$/);
+      if (sellMediaMatch && method === 'GET' && store.readPrivateSellMedia) {
+        const filename = decodeURIComponent(sellMediaMatch[1]);
+        const fileData = await store.readPrivateSellMedia(filename);
+        if (!fileData) {
+          res.writeHead(404);
+          return res.end('Asset not found');
+        }
+        res.writeHead(200, {
+          'Content-Type': fileData.contentType,
+          'Content-Length': fileData.buffer.length,
+          'Cache-Control': 'private, max-age=300'
+        });
+        return res.end(fileData.buffer);
+      }
+
+      if (method === 'POST' && pathname === '/api/admin/properties') {
+        const contentType = req.headers['content-type'] || '';
+        let fields = {};
+        let uploadedPhotos = [];
+        let uploadedVideos = [];
+
+        if (contentType.includes('multipart/form-data')) {
+          const parsed = await handleMultipartUpload(req, 'property');
+          fields = parsed.fields;
+          uploadedPhotos = parsed.photos;
+          uploadedVideos = parsed.videos;
+        } else {
+          fields = await readJsonBody(req);
+        }
+
+        const existingPhotos = parseJsonArrayField(fields.existing_photos);
+        const existingVideos = parseJsonArrayField(fields.existing_videos);
+        const photos = [...existingPhotos, ...uploadedPhotos];
+        const videos = [...existingVideos, ...uploadedVideos];
+
+        const title = sanitizeText(fields.title, 180);
+        const category = normalizeCategory(fields.category);
+        const sub_type = sanitizeText(fields.sub_type, 120);
+        const price = sanitizeText(fields.price, 80) || 'Price on Request';
+        const city = sanitizeText(fields.city, 100);
+        const state = sanitizeText(fields.state, 100);
+        const location = sanitizeText(fields.location, 240);
+        const total_area = sanitizeText(fields.total_area, 160);
+        const dimensions = sanitizeText(fields.dimensions, 160);
+        const road_connectivity = sanitizeText(fields.road_connectivity, 400);
+        const nearby_locations = sanitizeText(fields.nearby_locations, 400);
+        const description = sanitizeText(fields.description, 3000);
+        const latitude = sanitizeText(fields.latitude, 40);
+        const longitude = sanitizeText(fields.longitude, 40);
+        const maps_url = buildMapsUrl(fields.maps_url, latitude, longitude, location);
+        const is_published = !(String(fields.is_published) === 'false' || String(fields.is_published) === '0');
+        const featured = String(fields.featured) === 'true' || String(fields.featured) === '1';
+
+        if (!title || !city || !location || !total_area || !dimensions || !road_connectivity || !description) {
+          return sendJson(res, 400, {
+            error: 'Please fill Title, City, Location, Total Area, Dimensions, Road Connectivity, and Description.'
+          });
+        }
+
+        const slug = slugify(title);
+        const created = await store.createProperty({
+          slug,
+          title,
+          category,
+          sub_type,
+          price,
+          city,
+          state,
+          location,
+          total_area,
+          dimensions,
+          road_connectivity,
+          nearby_locations: nearby_locations || 'Strategic urban & highway access',
+          description,
+          maps_url,
+          latitude,
+          longitude,
+          photos_json: photos,
+          videos_json: videos,
+          is_published,
+          featured
+        });
+
+        return sendJson(res, 201, { ok: true, property: hydrateProperty(created) });
+      }
+
+      const propMatch = pathname.match(/^\/api\/admin\/properties\/(\d+)$/);
+      if (propMatch && method === 'PUT') {
+        const id = Number(propMatch[1]);
+        const existing = await store.getPropertyById(id);
+        if (!existing) return sendJson(res, 404, { error: 'Property listing not found.' });
+
+        const contentType = req.headers['content-type'] || '';
+        let fields = {};
+        let uploadedPhotos = [];
+        let uploadedVideos = [];
+
+        if (contentType.includes('multipart/form-data')) {
+          const parsed = await handleMultipartUpload(req, 'property');
+          fields = parsed.fields;
+          uploadedPhotos = parsed.photos;
+          uploadedVideos = parsed.videos;
+        } else {
+          fields = await readJsonBody(req);
+        }
+
+        const existingPhotos =
+          fields.existing_photos !== undefined
+            ? parseJsonArrayField(fields.existing_photos)
+            : parseJsonArrayField(existing.photos_json);
+        const existingVideos =
+          fields.existing_videos !== undefined
+            ? parseJsonArrayField(fields.existing_videos)
+            : parseJsonArrayField(existing.videos_json);
+
+        const photos = [...existingPhotos, ...uploadedPhotos];
+        const videos = [...existingVideos, ...uploadedVideos];
+
+        const title = sanitizeText(fields.title ?? existing.title, 180);
+        const category = fields.category ? normalizeCategory(fields.category) : existing.category;
+        const sub_type = sanitizeText(fields.sub_type ?? existing.sub_type, 120);
+        const price = sanitizeText(fields.price ?? existing.price, 80);
+        const city = sanitizeText(fields.city ?? existing.city, 100);
+        const state = sanitizeText(fields.state ?? existing.state, 100);
+        const location = sanitizeText(fields.location ?? existing.location, 240);
+        const total_area = sanitizeText(fields.total_area ?? existing.total_area, 160);
+        const dimensions = sanitizeText(fields.dimensions ?? existing.dimensions, 160);
+        const road_connectivity = sanitizeText(fields.road_connectivity ?? existing.road_connectivity, 400);
+        const nearby_locations = sanitizeText(fields.nearby_locations ?? existing.nearby_locations, 400);
+        const description = sanitizeText(fields.description ?? existing.description, 3000);
+        const latitude = sanitizeText(fields.latitude ?? existing.latitude, 40);
+        const longitude = sanitizeText(fields.longitude ?? existing.longitude, 40);
+        const maps_url = buildMapsUrl(fields.maps_url ?? existing.maps_url, latitude, longitude, location);
+        const is_published =
+          fields.is_published !== undefined
+            ? String(fields.is_published) === 'true' || String(fields.is_published) === '1'
+            : Boolean(existing.is_published);
+        const featured =
+          fields.featured !== undefined
+            ? String(fields.featured) === 'true' || String(fields.featured) === '1'
+            : Boolean(existing.featured);
+
+        const updated = await store.updateProperty(id, {
+          title,
+          category,
+          sub_type,
+          price,
+          city,
+          state,
+          location,
+          total_area,
+          dimensions,
+          road_connectivity,
+          nearby_locations,
+          description,
+          maps_url,
+          latitude,
+          longitude,
+          photos_json: photos,
+          videos_json: videos,
+          is_published,
+          featured
+        });
+        return sendJson(res, 200, { ok: true, property: hydrateProperty(updated) });
+      }
+
+      if (propMatch && method === 'DELETE') {
+        const id = Number(propMatch[1]);
+        await store.deleteProperty(id);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      const publishMatch = pathname.match(/^\/api\/admin\/properties\/(\d+)\/publish$/);
+      if (publishMatch && method === 'PATCH') {
+        const id = Number(publishMatch[1]);
+        const existing = await store.getPropertyById(id);
+        if (!existing) return sendJson(res, 404, { error: 'Property listing not found.' });
+        const body = await readJsonBody(req);
+        const nextState =
+          body.is_published !== undefined ? Boolean(body.is_published) : !Boolean(existing.is_published);
+        await store.togglePropertyPublish(id, nextState);
+        return sendJson(res, 200, { ok: true, is_published: Boolean(nextState) });
+      }
+
+      if (method === 'POST' && pathname === '/api/admin/regions') {
+        const body = await readJsonBody(req);
+        const name = sanitizeText(body.name, 100);
+        const keywords = sanitizeText(body.keywords ?? '', 1200);
+        const is_all_regions = Boolean(body.is_all_regions);
+        const display_order = Number.isFinite(Number(body.display_order)) ? Number(body.display_order) : 10;
+        const is_active = body.is_active !== false;
+
+        if (!name) return sendJson(res, 400, { error: 'Region name is required.' });
+        try {
+          const created = await store.createRegion({
+            name,
+            keywords,
+            is_all_regions,
+            display_order,
+            is_active
+          });
+          return sendJson(res, 201, { ok: true, region: hydrateRegion(created) });
+        } catch (err) {
+          if (String(err.message).includes('UNIQUE')) {
+            return sendJson(res, 400, { error: 'A location filter with this name already exists.' });
+          }
+          throw err;
+        }
+      }
+
+      const regionMatch = pathname.match(/^\/api\/admin\/regions\/(\d+)$/);
+      if (regionMatch) {
+        const id = Number(regionMatch[1]);
+        const existing = await store.getRegionById(id);
+        if (!existing) return sendJson(res, 404, { error: 'Location filter not found.' });
+
+        if (method === 'PUT') {
+          const body = await readJsonBody(req);
+          const name = sanitizeText(body.name ?? existing.name, 100);
+          const keywords = sanitizeText(body.keywords ?? existing.keywords, 1200);
+          const is_all_regions =
+            body.is_all_regions !== undefined ? Boolean(body.is_all_regions) : Boolean(existing.is_all_regions);
+          const display_order =
+            body.display_order !== undefined && Number.isFinite(Number(body.display_order))
+              ? Number(body.display_order)
+              : existing.display_order;
+          const is_active =
+            body.is_active !== undefined ? Boolean(body.is_active) : Boolean(existing.is_active);
+
+          if (!name) return sendJson(res, 400, { error: 'Region name cannot be empty.' });
+          const updated = await store.updateRegion(id, {
+            name,
+            keywords,
+            is_all_regions,
+            display_order,
+            is_active
+          });
+          return sendJson(res, 200, { ok: true, region: hydrateRegion(updated) });
+        }
+
+        if (method === 'DELETE') {
+          await store.deleteRegion(id);
+          return sendJson(res, 200, { ok: true });
+        }
+      }
+
+      const enqCreateMatch = pathname.match(/^\/api\/admin\/enquiries\/(find|sell|jv|contact)$/);
+      if (enqCreateMatch && method === 'POST') {
+        const type = enqCreateMatch[1];
+        const body = await readJsonBody(req);
+        const admin_notes = sanitizeText(body.admin_notes ?? '', 1000);
+
+        if (type === 'find') {
+          const buyer_name = sanitizeText(body.buyer_name, 160);
+          const required_area = sanitizeText(body.required_area, 160);
+          const preferred_location = sanitizeText(body.preferred_location, 200);
+          const property_type = sanitizeText(body.property_type || 'Commercial', 60);
+          const whatsapp_number = sanitizeText(body.whatsapp_number, 40);
+          const additional_requirements = sanitizeText(body.additional_requirements ?? '', 2000);
+          if (!buyer_name || !required_area || !preferred_location || !whatsapp_number) {
+            return sendJson(res, 400, { error: 'Buyer Name, Area, Location, and WhatsApp are required.' });
+          }
+          const created = await store.createEnquiry('find_enquiries', {
+            buyer_name,
+            required_area,
+            preferred_location,
+            property_type,
+            whatsapp_number,
+            additional_requirements,
+            status: sanitizeText(body.status || 'New', 60),
+            admin_notes
+          });
+          return sendJson(res, 201, { ok: true, id: Number(created.id) });
+        }
+
+        if (type === 'sell') {
+          const seller_name = sanitizeText(body.seller_name, 160);
+          const property_area = sanitizeText(body.property_area, 160);
+          const property_location = sanitizeText(body.property_location, 220);
+          const property_type = sanitizeText(body.property_type || 'Commercial', 60);
+          const dispute_status = sanitizeText(body.dispute_status || 'Clear Title / No Dispute', 100);
+          const whatsapp_number = sanitizeText(body.whatsapp_number, 40);
+          const additional_details = sanitizeText(body.additional_details ?? '', 2500);
+          if (!seller_name || !property_area || !property_location || !whatsapp_number) {
+            return sendJson(res, 400, { error: 'Seller Name, Area, Location, and WhatsApp are required.' });
+          }
+          const created = await store.createEnquiry('sell_submissions', {
+            seller_name,
+            property_area,
+            property_location,
+            property_type,
+            dispute_status,
+            whatsapp_number,
+            photos_json: [],
+            additional_details,
+            status: sanitizeText(body.status || 'Pending Verification', 60),
+            admin_notes
+          });
+          return sendJson(res, 201, { ok: true, id: Number(created.id) });
+        }
+
+        if (type === 'jv') {
+          const name_company = sanitizeText(body.name_company, 180);
+          const contact_number = sanitizeText(body.contact_number, 40);
+          const location = sanitizeText(body.location, 220);
+          const land_area = sanitizeText(body.land_area, 160);
+          const jv_type = sanitizeText(body.jv_type || 'Landowner Seeking Developer (JV)', 100);
+          const additional_details = sanitizeText(body.additional_details ?? '', 2500);
+          if (!name_company || !contact_number || !location || !land_area) {
+            return sendJson(res, 400, { error: 'Name/Company, Contact, Location, and Land Area are required.' });
+          }
+          const created = await store.createEnquiry('jv_enquiries', {
+            name_company,
+            contact_number,
+            location,
+            land_area,
+            jv_type,
+            additional_details,
+            status: sanitizeText(body.status || 'New', 60),
+            admin_notes
+          });
+          return sendJson(res, 201, { ok: true, id: Number(created.id) });
+        }
+
+        if (type === 'contact') {
+          const name = sanitizeText(body.name, 160);
+          const phone_or_whatsapp = sanitizeText(body.phone_or_whatsapp, 50);
+          const email = sanitizeText(body.email ?? '', 160);
+          const subject = sanitizeText(body.subject || 'General Enquiry', 160);
+          const message = sanitizeText(body.message, 2500);
+          if (!name || !phone_or_whatsapp || !message) {
+            return sendJson(res, 400, { error: 'Name, Phone/WhatsApp, and Message are required.' });
+          }
+          const created = await store.createEnquiry('contact_enquiries', {
+            name,
+            phone_or_whatsapp,
+            email,
+            subject,
+            message,
+            status: sanitizeText(body.status || 'New', 60),
+            admin_notes
+          });
+          return sendJson(res, 201, { ok: true, id: Number(created.id) });
+        }
+      }
+
+      const enqMatch = pathname.match(/^\/api\/admin\/enquiries\/(find|sell|jv|contact)\/(\d+)$/);
+      if (enqMatch) {
+        const type = enqMatch[1];
+        const id = Number(enqMatch[2]);
+        const config = ENQUIRY_TABLE_MAP[type];
+
+        if (method === 'PATCH') {
+          const body = await readJsonBody(req);
+          const status = sanitizeText(body.status, 60);
+          const admin_notes = sanitizeText(body.admin_notes ?? '', 1000);
+          if (status && !config.statuses.includes(status)) {
+            return sendJson(res, 400, { error: 'Invalid status value.' });
+          }
+          const patchPayload = status ? { status, admin_notes } : { admin_notes };
+          await store.updateEnquiry(config.table, id, patchPayload);
+          return sendJson(res, 200, { ok: true });
+        }
+
+        if (method === 'DELETE') {
+          await store.deleteEnquiry(config.table, id);
+          return sendJson(res, 200, { ok: true });
+        }
+      }
+
+      const convertMatch = pathname.match(/^\/api\/admin\/sell-to-property\/(\d+)$/);
+      if (convertMatch && method === 'POST') {
+        const sellId = Number(convertMatch[1]);
+        const sellRow = await store.getEnquiryById('sell_submissions', sellId);
+        if (!sellRow) return sendJson(res, 404, { error: 'Seller submission not found.' });
+
+        const category = normalizeCategory(sellRow.property_type);
+        const cityGuess = sanitizeText(sellRow.property_location.split(',').slice(-1)[0] || sellRow.property_location, 80);
+        const title = `${sellRow.property_type} Property in ${cityGuess}`;
+        const slug = slugify(title);
+        const mapsUrl = buildMapsUrl('', '', '', sellRow.property_location);
+
+        const created = await store.createProperty({
+          slug,
+          title,
+          category,
+          sub_type: sellRow.property_type,
+          price: 'Price on Request',
+          city: cityGuess,
+          state: 'India',
+          location: sellRow.property_location,
+          total_area: sellRow.property_area,
+          dimensions: 'To be verified by FARMOV',
+          road_connectivity: 'Details under verification',
+          nearby_locations: 'Key landmarks under verification',
+          description:
+            sellRow.additional_details ||
+            `Verified seller submission by ${sellRow.seller_name}. Dispute status: ${sellRow.dispute_status}.`,
+          maps_url: mapsUrl,
+          latitude: '',
+          longitude: '',
+          photos_json: parseJsonArrayField(sellRow.photos_json),
+          videos_json: [],
+          is_published: false,
+          featured: false
+        });
+
+        await store.updateEnquiry('sell_submissions', sellId, { status: 'Under Review' });
+        return sendJson(res, 201, { ok: true, property: hydrateProperty(created) });
+      }
+
+      if (method === 'PUT' && pathname === '/api/admin/settings') {
+        const body = await readJsonBody(req);
+        const entries = [];
+
+        if (body.whatsapp_number !== undefined) {
+          const digits = String(body.whatsapp_number).replace(/[^0-9]/g, '');
+          if (digits.length < 8) {
+            return sendJson(res, 400, { error: 'Enter a valid WhatsApp number with country code (digits only).' });
+          }
+          entries.push(['whatsapp_number', digits]);
+        }
+
+        const editableSettingLimits = {
+          call_number: 40,
+          contact_email: 120,
+          company_tagline: 200,
+          hero_headline_prefix: 120,
+          hero_headline_highlight: 80,
+          hero_show_orbit_animation: 10,
+          categories_heading: 160,
+          categories_subtitle: 600,
+          cat_commercial_title: 120,
+          cat_commercial_desc: 350,
+          cat_residential_title: 120,
+          cat_residential_desc: 350,
+          cat_lands_title: 120,
+          cat_lands_desc: 350,
+          ai_card_heading: 180,
+          ai_card_sub: 400,
+          jv_kicker: 100,
+          jv_heading: 160,
+          jv_subtitle: 500,
+          commission_heading: 80,
+          commission_description: 800,
+          footer_about: 500,
+          social_facebook: 300,
+          social_instagram: 300,
+          social_x: 300,
+          social_youtube: 300
+        };
+
+        for (const [key, maxLen] of Object.entries(editableSettingLimits)) {
+          if (body[key] !== undefined) {
+            entries.push([key, sanitizeText(body[key], maxLen)]);
+          }
+        }
+
+        await store.upsertSettings(entries);
+        return sendJson(res, 200, { ok: true, settings: await store.getSettingsMap() });
+      }
+
+      if (method === 'POST' && pathname === '/api/admin/password') {
+        const body = await readJsonBody(req);
+        const currentPassword = String(body.current_password || '');
+        const newPassword = String(body.new_password || '');
+        if (newPassword.length < 8) {
+          return sendJson(res, 400, { error: 'New password must be at least 8 characters.' });
+        }
+        const adminRow = await store.getAdminById(admin.id);
+        if (!adminRow || !verifyPassword(currentPassword, adminRow.salt, adminRow.password_hash)) {
+          return sendJson(res, 400, { error: 'Current password is incorrect.' });
+        }
+        const { salt, hash } = hashPassword(newPassword);
+        await store.updateAdminPassword(admin.id, hash, salt);
+        return sendJson(res, 200, { ok: true, message: 'Administrator password updated.' });
+      }
+
+      return sendJson(res, 404, { error: 'Admin endpoint not found.' });
+    }
+
+    // Serve uploaded media files
+    if (method === 'GET' && pathname.startsWith('/uploads/')) {
+      const target = resolveSafePath(UPLOADS_DIR, pathname.slice('/uploads/'.length));
+      if (target && fs.existsSync(target) && fs.statSync(target).isFile()) {
+        return sendFile(res, target, req.headers);
+      }
+      res.writeHead(404);
+      return res.end('Asset not found');
+    }
+
+    // Serve static files from public/
+    if (method === 'GET') {
+      if (pathname === '/admin' || pathname === '/admin/') {
+        return sendFile(res, path.join(PUBLIC_DIR, 'admin.html'), req.headers);
+      }
+      if (SPA_ROUTES.has(pathname)) {
+        return sendFile(res, path.join(PUBLIC_DIR, 'index.html'), req.headers);
+      }
+      const target = resolveSafePath(PUBLIC_DIR, pathname);
+      if (target && fs.existsSync(target) && fs.statSync(target).isFile()) {
+        return sendFile(res, target, req.headers);
+      }
+      // Fallback for unknown non-asset paths -> SPA index.html
+      if (!path.extname(pathname)) {
+        return sendFile(res, path.join(PUBLIC_DIR, 'index.html'), req.headers);
+      }
+    }
+
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not Found');
+  } catch (err) {
+    console.error('[FARMOV Server Error]', err);
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: err?.message || 'Internal Server Error' });
+    }
+  }
+});
+
+const HOST = process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
+
+server.listen(PORT, HOST, () => {
+  console.log(`FARMOV platform server listening on http://${HOST}:${PORT} (storage: ${store.mode})`);
+});

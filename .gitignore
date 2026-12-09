@@ -1,0 +1,6 @@
+.env
+data/*.sqlite*
+data/.session_secret
+uploads/
+node_modules/
+.DS_Store
