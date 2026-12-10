@@ -49,8 +49,8 @@ const SECURITY_HEADERS = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
 };
 
-const LOGIN_WINDOW_MS = 2 * 60 * 60 * 1000;
-const MAX_LOGIN_ATTEMPTS = 5;
+const LOGIN_WINDOW_MS = 5 * 60 * 60 * 1000;
+const MAX_LOGIN_ATTEMPTS = 2;
 const loginFailures = new Map();
 
 function getClientIp(req) {
@@ -733,7 +733,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(
           res,
           429,
-          { error: 'Too many failed login attempts. Please wait 2 hours before trying again.' },
+          { error: 'Too many failed login attempts. Please wait 5 hours before trying again.' },
           { 'Retry-After': String(limit.retryAfterSec) }
         );
       }
