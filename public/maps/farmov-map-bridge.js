@@ -70,6 +70,18 @@
           text-align: center;
           line-height: 1.35;
         }
+        @media (max-width: 640px) {
+          .farmov-plot-enquiry-bar {
+            padding: 10px 12px;
+            gap: 8px;
+          }
+          .farmov-plot-enquiry-bar .farmov-wa-plot-btn {
+            width: 100%;
+            white-space: normal;
+            text-align: center;
+            padding: 10px 12px;
+          }
+        }
       `;
       document.head.appendChild(style);
 

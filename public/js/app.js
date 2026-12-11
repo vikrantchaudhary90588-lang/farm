@@ -280,6 +280,9 @@ function matchesRegion(prop, regionName) {
 }
 
 function getCategoryCount(cat) {
+  if (!cat || cat === 'All') {
+    return state.properties.filter((p) => matchesRegion(p, state.selectedRegion)).length;
+  }
   return state.properties.filter((p) => p.category === cat && matchesRegion(p, state.selectedRegion)).length;
 }
 
@@ -596,7 +599,35 @@ function renderHomeView() {
           </div>
 
           <div class="category-squares-grid" role="tablist" aria-label="Property Categories">
-            <!-- Square 1: Commercial -->
+            <!-- Banner 0: All Listings -->
+            <button
+              type="button"
+              class="category-square-btn ${state.activeCategory === 'All' ? 'is-active' : ''}"
+              data-select-category="All"
+              role="tab"
+              aria-selected="${state.activeCategory === 'All'}"
+            >
+              <div class="category-square-top">
+                <div class="category-icon-box">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="7" height="7" rx="1"/>
+                    <rect x="14" y="3" width="7" height="7" rx="1"/>
+                    <rect x="3" y="14" width="7" height="7" rx="1"/>
+                    <rect x="14" y="14" width="7" height="7" rx="1"/>
+                  </svg>
+                </div>
+                <span class="category-count-pill" data-category-count="All">${getCategoryCount('All')} Listings</span>
+              </div>
+              <div class="category-square-body">
+                <h3 class="category-square-title">All Listings</h3>
+                <p class="category-square-desc">
+                  Browse every verified commercial, residential &amp; land parcel together.
+                </p>
+                <span class="category-square-cta">Show All →</span>
+              </div>
+            </button>
+
+            <!-- Banner 1: Commercial -->
             <button
               type="button"
               class="category-square-btn ${state.activeCategory === 'Commercial' ? 'is-active' : ''}"
@@ -606,7 +637,7 @@ function renderHomeView() {
             >
               <div class="category-square-top">
                 <div class="category-icon-box">
-                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="3" y="3" width="10" height="18" rx="1"/>
                     <rect x="13" y="9" width="8" height="12" rx="1"/>
                     <path d="M7 7h2M7 11h2M7 15h2M16 13h2M16 17h2"/>
@@ -619,11 +650,11 @@ function renderHomeView() {
                 <p class="category-square-desc">
                   ${escapeHtml(s.cat_commercial_desc)}
                 </p>
-                <span class="category-square-cta">Slide in Commercial →</span>
+                <span class="category-square-cta">Commercial →</span>
               </div>
             </button>
 
-            <!-- Square 2: Residential -->
+            <!-- Banner 2: Residential -->
             <button
               type="button"
               class="category-square-btn ${state.activeCategory === 'Residential' ? 'is-active' : ''}"
@@ -633,7 +664,7 @@ function renderHomeView() {
             >
               <div class="category-square-top">
                 <div class="category-icon-box">
-                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M3 10.5L12 3l9 7.5"/>
                     <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/>
                     <path d="M9 21v-6h6v6"/>
@@ -646,11 +677,11 @@ function renderHomeView() {
                 <p class="category-square-desc">
                   ${escapeHtml(s.cat_residential_desc)}
                 </p>
-                <span class="category-square-cta">Slide in Residential →</span>
+                <span class="category-square-cta">Residential →</span>
               </div>
             </button>
 
-            <!-- Square 3: Lands -->
+            <!-- Banner 3: Lands -->
             <button
               type="button"
               class="category-square-btn ${state.activeCategory === 'Lands' ? 'is-active' : ''}"
@@ -660,7 +691,7 @@ function renderHomeView() {
             >
               <div class="category-square-top">
                 <div class="category-icon-box">
-                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M2 19c4-3 8-3 12 0s6 3 8 0"/>
                     <path d="M12 16V4"/>
                     <path d="M12 10c-3.5 0-6-2-6-5 3.5 0 6 2 6 5z"/>
@@ -674,7 +705,7 @@ function renderHomeView() {
                 <p class="category-square-desc">
                   ${escapeHtml(s.cat_lands_desc)}
                 </p>
-                <span class="category-square-cta">Slide in Lands →</span>
+                <span class="category-square-cta">Lands / Agri →</span>
               </div>
             </button>
           </div>
@@ -1942,7 +1973,7 @@ appRoot.addEventListener('click', (e) => {
   const catBtn = e.target.closest('[data-select-category]');
   if (catBtn) {
     const nextCat = catBtn.getAttribute('data-select-category');
-    state.activeCategory = state.activeCategory === nextCat ? 'All' : nextCat;
+    state.activeCategory = nextCat === 'All' ? 'All' : nextCat;
     updateListingsGrid(true);
     return;
   }
