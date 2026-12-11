@@ -156,6 +156,9 @@ function renderDashboard() {
       <button type="button" class="admin-tab-btn ${adminState.activeTab === 'properties' ? 'is-active' : ''}" data-tab="properties">
         Properties (${stats.totalProperties ?? 0})
       </button>
+      <button type="button" class="admin-tab-btn ${adminState.activeTab === 'maps' ? 'is-active' : ''}" data-tab="maps">
+        3D Plot Maps (${(adminState.data.properties || []).filter((p) => Boolean(resolveAdminPlotMapUrl(p))).length})
+      </button>
       <button type="button" class="admin-tab-btn ${adminState.activeTab === 'regions' ? 'is-active' : ''}" data-tab="regions">
         Location Filters (${(adminState.data.regions || []).length})
       </button>
@@ -182,6 +185,7 @@ function renderDashboard() {
 
   const panel = document.getElementById('adminTabPanel');
   if (adminState.activeTab === 'properties') renderPropertiesTab(panel);
+  else if (adminState.activeTab === 'maps') renderMapsTab(panel);
   else if (adminState.activeTab === 'regions') renderRegionsTab(panel);
   else if (adminState.activeTab === 'content') renderContentTab(panel);
   else if (adminState.activeTab === 'inquiries') renderInquiriesHubTab(panel);
@@ -193,9 +197,9 @@ function renderDashboard() {
    ========================================================= */
 const PLOT_MAP_PRESETS = [
   { label: 'None (No 3D Plot Map)', url: '' },
-  { label: 'Amausi Commercial Land (40 Bigha 3D Map)', url: '/maps/amausi-40bigha-map.html' },
-  { label: 'Amausi Extended Commercial Plot (70 Bigha 3D Map)', url: '/maps/amausi-70bigha-map.html' },
-  { label: 'Dehradun Chakrata Road (20 Bigha 3D Map)', url: '/maps/dehradun-20bigha-map.html' }
+  { label: 'Amausi Commercial Land — 3D Plot Map', url: '/maps/amausi-40bigha-map.html' },
+  { label: 'Amausi Extended Commercial Plot — 3D Plot Map', url: '/maps/amausi-70bigha-map.html' },
+  { label: 'Dehradun Chakrata Road — 3D Plot Map', url: '/maps/dehradun-20bigha-map.html' }
 ];
 
 function resolveAdminPlotMapUrl(prop) {
@@ -224,10 +228,6 @@ function renderPropertiesTab(panel) {
   const editingProp = adminState.editingId
     ? adminState.data.properties.find((p) => p.id === adminState.editingId)
     : null;
-  const managingProp = adminState.managingPlotsPropId
-    ? adminState.data.properties.find((p) => p.id === adminState.managingPlotsPropId)
-    : null;
-  const managingMapUrl = resolveAdminPlotMapUrl(managingProp);
   const currentEditingPlotUrl = resolveAdminPlotMapUrl(editingProp);
   const hasPresetMatch = PLOT_MAP_PRESETS.some((m) => m.url === currentEditingPlotUrl);
 
@@ -255,29 +255,6 @@ function renderPropertiesTab(panel) {
 
   panel.innerHTML = `
     <div style="display:grid;gap:2rem;">
-      ${
-        managingProp && managingMapUrl
-          ? `
-        <div class="form-card" style="border:2px solid var(--electric-purple);">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
-            <div>
-              <span class="quick-meta-chip" style="background:var(--light-green-soft);color:var(--green-deep);">Live Supabase Plot Sync ✓</span>
-              <h2 style="margin:0.35rem 0 0;font-family:var(--font-display);">Plot Color &amp; Status Manager — ${escapeHtml(managingProp.title)}</h2>
-              <p style="margin:0.25rem 0 0;color:var(--text-muted);font-size:0.88rem;">
-                3D मैप पर किसी भी प्लॉट (जैसे Plot 1, Plot 3) पर क्लिक करके <strong>Green: Available</strong>, <strong>Blue: Booked</strong>, या <strong>Red: Sold</strong> चुनें—हर बदलाव तुरंत लाइव वेबसाइट व Supabase पर सेव होगा।
-              </p>
-            </div>
-            <button type="button" id="closePlotManagerBtn" class="btn btn-dark">Close &amp; Refresh ✓</button>
-          </div>
-          <iframe
-            src="${escapeHtml(`${managingMapUrl}${managingMapUrl.includes('?') ? '&' : '?'}admin=1&propertyId=${encodeURIComponent(managingProp.id)}`)}"
-            title="Admin 3D Plot Color Manager"
-            style="width:100%;height:760px;border:1px solid var(--border-subtle);border-radius:14px;background:#0f172a;display:block;"
-          ></iframe>
-        </div>
-      `
-          : ''
-      }
       <div class="form-card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1.25rem;">
           <div>
@@ -573,14 +550,10 @@ function renderPropertiesTab(panel) {
   panel.querySelectorAll('[data-manage-plots]').forEach((btn) => {
     btn.addEventListener('click', () => {
       adminState.managingPlotsPropId = Number(btn.getAttribute('data-manage-plots'));
-      renderPropertiesTab(panel);
+      adminState.activeTab = 'maps';
+      renderDashboard();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
-  });
-
-  document.getElementById('closePlotManagerBtn')?.addEventListener('click', async () => {
-    adminState.managingPlotsPropId = null;
-    await loadDashboard();
   });
 
   panel.querySelectorAll('[data-delete-prop]').forEach((btn) => {
@@ -590,6 +563,102 @@ function renderPropertiesTab(panel) {
       await fetch(`/api/admin/properties/${id}`, { method: 'DELETE' });
       await loadDashboard();
     });
+  });
+}
+
+/* =========================================================
+   DEDICATED TAB: ALL 3D PLOT MAPS (STATUS COLORS ONLY)
+   ========================================================= */
+function renderMapsTab(panel) {
+  const mappedProps = (adminState.data.properties || []).filter((p) => Boolean(resolveAdminPlotMapUrl(p)));
+  const activeProp =
+    mappedProps.find((p) => p.id === adminState.managingPlotsPropId) || mappedProps[0] || null;
+  if (activeProp) {
+    adminState.managingPlotsPropId = activeProp.id;
+  }
+  const activeMapUrl = resolveAdminPlotMapUrl(activeProp);
+
+  panel.innerHTML = `
+    <div style="display:grid;gap:1.5rem;">
+      <div class="form-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
+          <div>
+            <h2 style="margin:0;font-family:var(--font-display);">All 3D Plot Maps (${mappedProps.length})</h2>
+            <p style="margin:0.25rem 0 0;color:var(--text-muted);font-size:0.88rem;">
+              किसी भी मैप को चुनें और प्लॉट नंबर पर क्लिक करके उसका रंग/स्टेटस बदलें (Green: Available • Blue: Booked • Red: Sold)।
+            </p>
+          </div>
+          <button type="button" id="refreshMapsStateBtn" class="btn btn-outline" style="min-height:38px;padding:0.45rem 0.9rem;font-size:0.84rem;">Refresh Status ✓</button>
+        </div>
+
+        ${
+          mappedProps.length === 0
+            ? `<div class="admin-item-card">No properties have a 3D Plot Map assigned yet. Go to <strong>Properties</strong> and assign or upload an HTML map bundle.</div>`
+            : `
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:0.9rem;">
+            ${mappedProps
+              .map((p) => {
+                const isSelected = activeProp && p.id === activeProp.id;
+                const pStats = summarizePlotStates(p);
+                return `
+                  <button
+                    type="button"
+                    data-select-admin-map="${p.id}"
+                    class="admin-item-card"
+                    style="text-align:left;cursor:pointer;border:${isSelected ? '2px solid var(--electric-purple)' : '1px solid var(--border-subtle)'};background:${isSelected ? 'rgba(124, 58, 237, 0.06)' : 'var(--surface-white)'};"
+                  >
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.35rem;">
+                      <span class="status-pill ${p.is_published ? 'is-live' : 'is-draft'}">${p.is_published ? 'Live' : 'Draft'}</span>
+                      ${isSelected ? `<span class="quick-meta-chip" style="background:var(--electric-purple);color:#fff;">Active Map</span>` : ''}
+                    </div>
+                    <strong style="display:block;font-family:var(--font-display);font-size:1.02rem;color:var(--surface-ink);margin-bottom:0.2rem;">${escapeHtml(p.title)}</strong>
+                    <div style="font-size:0.82rem;color:var(--text-muted);margin-bottom:0.45rem;">${escapeHtml(p.city || p.location)}</div>
+                    <div style="display:flex;flex-wrap:wrap;gap:0.35rem;font-size:0.76rem;">
+                      <span class="quick-meta-chip" style="background:rgba(34,197,94,0.14);color:#15803d;">${pStats.booked || pStats.sold ? `${pStats.booked} Blue • ${pStats.sold} Red` : 'All Green (Available)'}</span>
+                    </div>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        `
+        }
+      </div>
+
+      ${
+        activeProp && activeMapUrl
+          ? `
+        <div class="form-card" style="border:2px solid var(--electric-purple);">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:0.9rem;">
+            <div>
+              <span class="quick-meta-chip" style="background:var(--light-green-soft);color:var(--green-deep);">Live Supabase Plot Sync ✓</span>
+              <h2 style="margin:0.35rem 0 0;font-family:var(--font-display);">${escapeHtml(activeProp.title)}</h2>
+              <p style="margin:0.25rem 0 0;color:var(--text-muted);font-size:0.86rem;">
+                सिर्फ़ प्लॉट नंबर पर क्लिक करें और उसका रंग बदलें — <strong>Green: Available</strong>, <strong>Blue: Booked</strong>, या <strong>Red: Sold</strong>।
+              </p>
+            </div>
+          </div>
+          <iframe
+            src="${escapeHtml(`${activeMapUrl}${activeMapUrl.includes('?') ? '&' : '?'}admin=1&propertyId=${encodeURIComponent(activeProp.id)}`)}"
+            title="Admin 3D Plot Color Manager"
+            style="width:100%;height:760px;border:1px solid var(--border-subtle);border-radius:14px;background:#0f172a;display:block;"
+          ></iframe>
+        </div>
+      `
+          : ''
+      }
+    </div>
+  `;
+
+  panel.querySelectorAll('[data-select-admin-map]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      adminState.managingPlotsPropId = Number(btn.getAttribute('data-select-admin-map'));
+      renderMapsTab(panel);
+    });
+  });
+
+  document.getElementById('refreshMapsStateBtn')?.addEventListener('click', async () => {
+    await loadDashboard();
   });
 }
 
@@ -618,29 +687,6 @@ function renderRegionsTab(panel) {
 
   panel.innerHTML = `
     <div style="display:grid;gap:2rem;">
-      ${
-        managingProp && managingMapUrl
-          ? `
-        <div class="form-card" style="border:2px solid var(--electric-purple);">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
-            <div>
-              <span class="quick-meta-chip" style="background:var(--light-green-soft);color:var(--green-deep);">Live Supabase Plot Sync ✓</span>
-              <h2 style="margin:0.35rem 0 0;font-family:var(--font-display);">Plot Color &amp; Status Manager — ${escapeHtml(managingProp.title)}</h2>
-              <p style="margin:0.25rem 0 0;color:var(--text-muted);font-size:0.88rem;">
-                3D मैप पर किसी भी प्लॉट (जैसे Plot 1, Plot 3) पर क्लिक करके <strong>Green: Available</strong>, <strong>Blue: Booked</strong>, या <strong>Red: Sold</strong> चुनें—हर बदलाव तुरंत लाइव वेबसाइट व Supabase पर सेव होगा।
-              </p>
-            </div>
-            <button type="button" id="closePlotManagerBtn" class="btn btn-dark">Close &amp; Refresh ✓</button>
-          </div>
-          <iframe
-            src="${escapeHtml(`${managingMapUrl}${managingMapUrl.includes('?') ? '&' : '?'}admin=1&propertyId=${encodeURIComponent(managingProp.id)}`)}"
-            title="Admin 3D Plot Color Manager"
-            style="width:100%;height:760px;border:1px solid var(--border-subtle);border-radius:14px;background:#0f172a;display:block;"
-          ></iframe>
-        </div>
-      `
-          : ''
-      }
       <div class="form-card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1.25rem;">
           <div>

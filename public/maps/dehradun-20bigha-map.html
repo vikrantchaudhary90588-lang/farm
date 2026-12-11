@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Dehradun 20 Bigha 3D Plotting Map &amp; Admin Panel</title>
+  <title>Dehradun Chakrata Road 3D Plotting Map — FARMOV</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -279,7 +279,7 @@
     <div class="panel">
       <div class="topbar">
         <div class="title-group">
-          <h1>Dehradun 20 बीघा प्लॉटिंग मैप (3D Foothill Layout)</h1>
+          <h1>Dehradun Chakrata Road 3D Plotting Layout</h1>
           <p>किसी भी प्लॉट पर क्लिक करें &mdash; ग्रीन: उपलब्ध | ब्लू: बुक | रेड: बिका हुआ</p>
         </div>
         <div class="controls">
@@ -313,7 +313,7 @@
 
     <div class="sidebar">
       <div class="card">
-        <h2>Dehradun Availability (20 Bigha Total)</h2>
+        <h2>Plot Availability</h2>
         <div class="stats">
           <div class="stat-box green">
             <div class="stat-num" id="count-avail">0</div>
@@ -336,26 +336,15 @@
       </div>
 
       <div class="card" id="admin-card">
-        <h2>Admin Panel (एडमिन कंट्रोल)</h2>
-        <p class="note" style="margin-top:0;margin-bottom:8px;">यहाँ से किसी भी प्लॉट का स्टेटस व साइज़ बदलें (ब्राउज़र में ऑटो-सेव):</p>
+        <h2>Plot Status Control (रंग / स्टेटस कंट्रोल)</h2>
+        <p class="note" style="margin-top:0;margin-bottom:8px;">किसी भी प्लॉट नंबर को चुनें और उसका रंग (स्टेटस) बदलें:</p>
         <div class="status-actions">
           <button class="status-btn g" data-set-status="available">Green: Available</button>
           <button class="status-btn b" data-set-status="booked">Blue: Booked</button>
           <button class="status-btn r" data-set-status="sold">Red: Sold</button>
         </div>
-        <div class="input-row">
-          <label>
-            Size (Sq.Ft.)
-            <input type="number" id="inp-sqft" min="100" step="50" />
-          </label>
-          <label>
-            Bigha Unit (Sq.Ft./Bigha)
-            <input type="number" id="inp-bigha-unit" value="8712" step="10" />
-          </label>
-        </div>
         <div style="display:flex;gap:8px;margin-top:10px;">
-          <button id="btn-export-json" class="btn" style="flex:1;">Copy Status JSON</button>
-          <button id="btn-reset" class="btn">Reset</button>
+          <button id="btn-reset" class="btn" style="width:100%;">Reset All Green (Available)</button>
         </div>
         <span id="admin-msg" class="note"></span>
       </div>
@@ -377,8 +366,9 @@
   </div>
 
   <script>
-    const STORAGE_KEY = 'dehradun_20bigha_plots_v1';
-    const isPublicMode = new URLSearchParams(window.location.search).get('mode') === 'public';
+    const STORAGE_KEY = 'dehradun_20bigha_plots_v2';
+    const isAdminMode = new URLSearchParams(window.location.search).get('admin') === '1';
+    const isPublicMode = !isAdminMode;
 
     const canvas = document.getElementById('scene');
     const ctx = canvas.getContext('2d');
@@ -452,8 +442,8 @@
     const INTERNAL_ROADS = [];
     const GREEN_PARKS = [];
 
-    const DEFAULT_BOOKED = new Set([3, 7, 12, 16]);
-    const DEFAULT_SOLD = new Set([2, 5, 10, 14, 18]);
+    const DEFAULT_BOOKED = new Set();
+    const DEFAULT_SOLD = new Set();
 
     function buildPlots() {
       // T-junction internal 30ft roads:
@@ -556,7 +546,6 @@
 
     buildPlots();
     loadSaved();
-    document.getElementById('inp-bigha-unit').value = state.bighaSqFt;
 
     const STATUS_COLORS = { available: '#22c55e', booked: '#3b82f6', sold: '#ef4444' };
 
@@ -713,19 +702,14 @@
         booked: 'Booked (बुक किया हुआ)',
         sold: 'Sold (बिक चुका)'
       };
-      const gaj = Math.round(sel.sqft / 9);
-      const bighaPart = (sel.sqft / state.bighaSqFt).toFixed(2);
 
       document.getElementById('detail-box').innerHTML = `
         <div class="detail-row"><span>Plot Number</span><strong>${sel.id}</strong></div>
         <div class="detail-row"><span>Status</span><span class="status-badge ${sel.status}">${labels[sel.status]}</span></div>
-        <div class="detail-row"><span>Approx Size</span><strong>${sel.sqft.toLocaleString()} sq.ft. (~${gaj.toLocaleString()} गज)</strong></div>
-        <div class="detail-row"><span>Bigha Share</span><strong>~${bighaPart} बीघा (of 20 Bigha)</strong></div>
-        <div class="detail-row"><span>Location</span><strong>${sel.rowName} &bull; ${sel.access}</strong></div>
+        <div class="detail-row"><span>Section / Access</span><strong>${sel.rowName} &bull; ${sel.access}</strong></div>
       `;
 
-      document.getElementById('hud-info').textContent = `${sel.id}: ${labels[sel.status]} • ${sel.sqft.toLocaleString()} sq.ft.`;
-      document.getElementById('inp-sqft').value = sel.sqft;
+      document.getElementById('hud-info').textContent = `${sel.id}: ${labels[sel.status]}`;
 
       document.querySelectorAll('[data-set-status]').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.setStatus === sel.status);
@@ -801,12 +785,12 @@
       });
     });
 
-    document.getElementById('btn-admin').addEventListener('click', () => {
+    document.getElementById('btn-admin')?.addEventListener('click', () => {
       state.adminOpen = !state.adminOpen;
-      document.getElementById('admin-card').classList.toggle('hidden', !state.adminOpen);
-      document.getElementById('btn-admin').classList.toggle('admin-on', state.adminOpen);
+      document.getElementById('admin-card')?.classList.toggle('hidden', !state.adminOpen);
+      document.getElementById('btn-admin')?.classList.toggle('admin-on', state.adminOpen);
     });
-    document.getElementById('btn-admin').classList.toggle('admin-on', state.adminOpen);
+    document.getElementById('btn-admin')?.classList.toggle('admin-on', state.adminOpen);
 
     document.querySelectorAll('[data-set-status]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -815,43 +799,24 @@
       });
     });
 
-    document.getElementById('inp-sqft').addEventListener('change', e => {
-      const sel = PLOTS.find(p => p.id === state.selectedId);
-      const val = Number(e.target.value);
-      if (sel && val >= 100) { sel.sqft = val; saveState(); updateUI(); }
-    });
-
-    document.getElementById('inp-bigha-unit').addEventListener('change', e => {
-      const val = Number(e.target.value);
-      if (val >= 1000) { state.bighaSqFt = val; saveState(); updateUI(); }
-    });
-
-    document.getElementById('btn-export-json').addEventListener('click', () => {
-      const data = PLOTS.map(p => ({ plot: p.id, status: p.status, sqft: p.sqft }));
-      navigator.clipboard?.writeText(JSON.stringify(data, null, 2));
-      document.getElementById('admin-msg').textContent = 'Plot JSON copied!';
-      setTimeout(() => { document.getElementById('admin-msg').textContent = ''; }, 1800);
-    });
-
-    document.getElementById('btn-reset').addEventListener('click', () => {
+    document.getElementById('btn-reset')?.addEventListener('click', () => {
       localStorage.removeItem(STORAGE_KEY);
       PLOTS.length = 0;
       INTERNAL_ROADS.length = 0;
       GREEN_PARKS.length = 0;
-      state.bighaSqFt = 8712;
-      document.getElementById('inp-bigha-unit').value = 8712;
       buildPlots();
       updateUI();
     });
 
-    document.getElementById('btn-theme').addEventListener('click', e => {
+    document.getElementById('btn-theme')?.addEventListener('click', e => {
       state.light = !state.light;
       document.body.classList.toggle('light', state.light);
       e.target.textContent = state.light ? 'Dark' : 'Light';
     });
 
-    document.getElementById('btn-copy').addEventListener('click', () => {
+    document.getElementById('btn-copy')?.addEventListener('click', () => {
       const box = document.getElementById('embed-snippet');
+      if (!box) return;
       box.select();
       navigator.clipboard?.writeText(box.value);
       document.getElementById('copy-status').textContent = 'Copied!';
@@ -864,13 +829,13 @@
     updateUI();
     loop();
   </script>
-  <script src="/maps/farmov-map-bridge.js?v=1"></script>
+  <script src="/maps/farmov-map-bridge.js?v=2"></script>
   <script>
     window.FARMOV_MAP_BRIDGE?.attach({
       PLOTS,
       state,
       updateUI,
-      propertyTitleFallback: 'Chakrata Road Commercial Land (20 Bigha)',
+      propertyTitleFallback: 'Chakrata Road Commercial Land',
       propertyLocationFallback: 'Prem Nagar, Chakrata Road, Dehradun, Uttarakhand'
     });
   </script>

@@ -105,9 +105,12 @@ function normalizeRoute(rawPath) {
   return valid.has(path) ? path : '/';
 }
 
+function cleanWhatsappNumber() {
+  return String(state.settings.whatsapp_number || '917535905819').replace(/[^0-9]/g, '');
+}
+
 function buildWhatsappUrl(message) {
-  const cleanDigits = String(state.settings.whatsapp_number || '917535905819').replace(/[^0-9]/g, '');
-  return `https://wa.me/${cleanDigits}?text=${encodeURIComponent(message)}`;
+  return `https://wa.me/${cleanWhatsappNumber()}?text=${encodeURIComponent(message)}`;
 }
 
 function buildPropertyWhatsappUrl(prop) {
@@ -321,8 +324,25 @@ function buildPlotMapSrc(prop, isPublic = true) {
   return `${base}${sep}${mode}&propertyId=${encodeURIComponent(prop.id)}&wa=${encodeURIComponent(wa)}`;
 }
 
+function getFallbackPhoto(prop) {
+  const hay = `${prop.title || ''} ${prop.city || ''} ${prop.location || ''}`.toLowerCase();
+  if (prop.category === 'Residential') {
+    return hay.includes('gurgaon') || hay.includes('gurugram') || hay.includes('ncr')
+      ? '/assets/properties/residential-gurgaon.jpg'
+      : '/assets/properties/residential-dehradun.jpg';
+  }
+  if (prop.category === 'Lands') {
+    return hay.includes('rishikesh') || hay.includes('uttarakhand')
+      ? '/assets/properties/land-rishikesh.jpg'
+      : '/assets/properties/land-yamuna.jpg';
+  }
+  return hay.includes('lucknow') || hay.includes('amausi')
+    ? '/assets/properties/commercial-lucknow.jpg'
+    : '/assets/properties/commercial-noida.jpg';
+}
+
 function renderPropertyCardHtml(prop, idx) {
-  const photos = prop.photos?.length ? prop.photos : ['/assets/properties/commercial-noida.jpg'];
+  const photos = prop.photos?.length ? prop.photos : [getFallbackPhoto(prop)];
   const currentIdx = state.photoIndices[prop.id] || 0;
   const activePhoto = photos[currentIdx % photos.length];
   const hasVideos = prop.videos && prop.videos.length > 0;
@@ -437,7 +457,7 @@ function renderPropertyCardHtml(prop, idx) {
                     class="btn btn-whatsapp btn-maps-full"
                     data-open-plot-map="${prop.id}"
                   >
-                    Open Plot Map ↗
+                    Open 3D Plot Map ↗
                   </button>`
                 : ''
             }

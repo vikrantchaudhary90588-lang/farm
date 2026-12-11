@@ -3,8 +3,8 @@
     attach({ PLOTS, state, updateUI, propertyTitleFallback = '', propertyLocationFallback = '' }) {
       const qs = new URLSearchParams(window.location.search);
       const propertyId = Number(qs.get('propertyId') || 0);
-      const isPublic = qs.get('mode') === 'public';
-      const isAdminEmbed = qs.get('admin') === '1';
+      const isAdminMode = qs.get('admin') === '1';
+      const isPublic = !isAdminMode;
       const mapFile = window.location.pathname.split('/').pop() || '';
 
       let waNumber = (qs.get('wa') || '917535905819').replace(/[^0-9]/g, '');
@@ -22,7 +22,7 @@
           gap: 10px;
           padding: 12px 16px;
           border-top: 1px solid var(--border);
-          background: linear-gradient(135deg, rgba(34, 197, 94, 0.12), rgba(56, 189, 248, 0.08));
+          background: linear-gradient(135deg, rgba(34, 197, 94, 0.14), rgba(56, 189, 248, 0.08));
         }
         .farmov-plot-enquiry-meta {
           display: flex;
@@ -66,37 +66,53 @@
         }
         .farmov-wa-sidebar-wrap .farmov-wa-plot-btn {
           width: 100%;
+          white-space: normal;
+          text-align: center;
+          line-height: 1.35;
         }
       `;
       document.head.appendChild(style);
 
-      // 1. Add prominent Enquiry About This Plot bar right below the 3D canvas
-      const mainPanel = document.querySelector('.panel');
-      const canvasBar = document.createElement('div');
-      canvasBar.className = 'farmov-plot-enquiry-bar';
-      canvasBar.id = 'farmov-canvas-enquiry-bar';
-      canvasBar.innerHTML = `
-        <div class="farmov-plot-enquiry-meta">
-          <strong id="farmov-bar-title">Plot 1</strong>
-          <span id="farmov-bar-sub">Select any plot on the 3D map to enquire directly on WhatsApp</span>
-        </div>
-        <a id="farmov-bar-wa" href="#" target="_blank" rel="noopener noreferrer" class="farmov-wa-plot-btn">
-          Enquiry About This Plot (WhatsApp) →
-        </a>
-      `;
-      if (mainPanel) mainPanel.appendChild(canvasBar);
+      // Ensure Admin Panel buttons/cards are NEVER visible on public maps
+      if (isPublic) {
+        document.getElementById('btn-admin')?.remove();
+        document.getElementById('admin-card')?.remove();
+        document.getElementById('embed-card')?.remove();
+      } else {
+        // Inside Admin Panel: remove top toggle clutter & embed snippet; keep pure color status controls only
+        document.getElementById('btn-admin')?.remove();
+        document.getElementById('embed-card')?.remove();
+      }
 
-      // 2. Add matching WhatsApp button inside Selected Plot Details sidebar card
       const detailBox = document.getElementById('detail-box');
-      const sidebarWrap = document.createElement('div');
-      sidebarWrap.className = 'farmov-wa-sidebar-wrap';
-      sidebarWrap.innerHTML = `
-        <a id="farmov-side-wa" href="#" target="_blank" rel="noopener noreferrer" class="farmov-wa-plot-btn">
-          Enquiry About This Plot (WhatsApp) →
-        </a>
-      `;
-      if (detailBox && detailBox.parentElement) {
-        detailBox.parentElement.appendChild(sidebarWrap);
+
+      // Only add Public WhatsApp Enquiry controls when NOT in Admin Panel
+      if (isPublic) {
+        const mainPanel = document.querySelector('.panel');
+        const canvasBar = document.createElement('div');
+        canvasBar.className = 'farmov-plot-enquiry-bar';
+        canvasBar.id = 'farmov-canvas-enquiry-bar';
+        canvasBar.innerHTML = `
+          <div class="farmov-plot-enquiry-meta">
+            <strong id="farmov-bar-title">Plot 1</strong>
+            <span id="farmov-bar-sub">Click any plot number on the 3D map to inquire directly on WhatsApp</span>
+          </div>
+          <a id="farmov-bar-wa" href="#" target="_blank" rel="noopener noreferrer" class="farmov-wa-plot-btn">
+            Inquire About This Property (WhatsApp) →
+          </a>
+        `;
+        if (mainPanel) mainPanel.appendChild(canvasBar);
+
+        const sidebarWrap = document.createElement('div');
+        sidebarWrap.className = 'farmov-wa-sidebar-wrap';
+        sidebarWrap.innerHTML = `
+          <a id="farmov-side-wa" href="#" target="_blank" rel="noopener noreferrer" class="farmov-wa-plot-btn">
+            Inquire About This Property (WhatsApp) →
+          </a>
+        `;
+        if (detailBox && detailBox.parentElement) {
+          detailBox.parentElement.appendChild(sidebarWrap);
+        }
       }
 
       const statusTextMap = {
@@ -107,25 +123,22 @@
 
       function getWhatsappUrl(sel) {
         if (!sel) return '#';
-        const bighaPart = (sel.sqft / (state.bighaSqFt || 27225)).toFixed(2);
         const message = [
-          'Hello FARMOV, I want to enquire about a specific plot from your 3D Plot Map.',
+          'Hello FARMOV, I want to inquire about a specific plot from your 3D Plot Map.',
           `Property: ${propTitle}`,
           `Location: ${propLocation}`,
-          `Plot Number: ${sel.id} (${sel.shortId || ''})`,
+          `Plot Number: ${sel.id}`,
           `Plot Status: ${statusTextMap[sel.status] || sel.status}`,
-          `Approx Size: ${Number(sel.sqft || 0).toLocaleString()} sq.ft. (~${bighaPart} Bigha)`,
-          `Section / Access: ${sel.rowName || ''} • ${sel.access || ''}`,
-          `Please share pricing and availability details for ${sel.id}.`
+          `Please share complete availability and pricing details for ${sel.id}.`
         ].join('\n');
         return `https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`;
       }
 
       function syncPlotEnquiryBar() {
+        if (!isPublic) return;
         const sel = PLOTS.find((p) => p.id === state.selectedId) || PLOTS[0];
         if (!sel) return;
         const url = getWhatsappUrl(sel);
-        const gaj = Math.round(sel.sqft / 9);
         const barTitle = document.getElementById('farmov-bar-title');
         const barSub = document.getElementById('farmov-bar-sub');
         const barWa = document.getElementById('farmov-bar-wa');
@@ -133,25 +146,25 @@
 
         if (barTitle) barTitle.textContent = `${sel.id} — ${statusTextMap[sel.status] || sel.status}`;
         if (barSub) {
-          barSub.textContent = `${Number(sel.sqft || 0).toLocaleString()} sq.ft. (~${gaj.toLocaleString()} गज) • ${sel.rowName || ''} • ${propTitle}`;
+          barSub.textContent = `${propTitle} • Selected Plot: ${sel.id}`;
         }
         if (barWa) {
           barWa.href = url;
-          barWa.textContent = `Enquiry About ${sel.id} (WhatsApp) →`;
+          barWa.textContent = `Inquire About This Property — ${sel.id} (WhatsApp) →`;
         }
         if (sideWa) {
           sideWa.href = url;
-          sideWa.textContent = `Enquiry About ${sel.id} (WhatsApp) →`;
+          sideWa.textContent = `Inquire About This Property — ${sel.id} (WhatsApp) →`;
         }
       }
 
-      if (detailBox) {
+      if (isPublic && detailBox) {
         const obs = new MutationObserver(syncPlotEnquiryBar);
         obs.observe(detailBox, { childList: true, subtree: true });
       }
       syncPlotEnquiryBar();
 
-      // 3. Load live plot colors/sizes & WhatsApp number from FARMOV API (Supabase)
+      // Load live plot status colors & WhatsApp number from FARMOV API (Supabase)
       fetch(`/api/public/plot-map-state?propertyId=${encodeURIComponent(activePropertyId || '')}&map=${encodeURIComponent(mapFile)}`)
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
@@ -163,17 +176,15 @@
             if (data.property.location) propLocation = data.property.location;
           }
           const serverStates = data.plot_states || {};
-          if (serverStates.bighaSqFt) {
-            state.bighaSqFt = Number(serverStates.bighaSqFt);
-            const unitInp = document.getElementById('inp-bigha-unit');
-            if (unitInp) unitInp.value = state.bighaSqFt;
-          }
+          // Start clean with every plot Green (available), then apply live Supabase status overrides only
+          PLOTS.forEach((p) => {
+            p.status = 'available';
+          });
           if (serverStates.plots && typeof serverStates.plots === 'object') {
             PLOTS.forEach((p) => {
               const override = serverStates.plots[p.id];
-              if (override) {
-                if (override.status) p.status = override.status;
-                if (override.sqft) p.sqft = Number(override.sqft);
+              if (override && override.status) {
+                p.status = override.status;
               }
             });
           }
@@ -182,10 +193,11 @@
         })
         .catch(() => {});
 
-      // 4. Sync Admin Panel plot edits directly to Supabase backend
+      // Sync Admin Panel plot status changes directly to Supabase backend
       async function syncPlotToServer(payload) {
         if (isPublic || !activePropertyId) return;
         const msgEl = document.getElementById('admin-msg');
+        if (msgEl) msgEl.textContent = 'Saving...';
         try {
           const res = await fetch(`/api/admin/properties/${activePropertyId}/plots`, {
             method: 'PUT',
@@ -198,43 +210,25 @@
             setTimeout(() => {
               if (msgEl.textContent.includes('✓')) msgEl.textContent = '';
             }, 2200);
+          } else if (msgEl) {
+            msgEl.textContent = 'सेव नहीं हो सका — कृपया एडमिन लॉगिन जांचें';
           }
         } catch {
-          // Fallback remains in localStorage if offline
+          if (msgEl) msgEl.textContent = 'नेटवर्क त्रुटि — पुनः प्रयास करें';
         }
       }
 
       if (!isPublic) {
-        if (isAdminEmbed) {
-          document.getElementById('embed-card')?.classList.add('hidden');
-        }
         document.querySelectorAll('[data-set-status]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const sel = PLOTS.find((p) => p.id === state.selectedId);
             if (sel) {
               syncPlotToServer({
                 plotId: sel.id,
-                status: btn.dataset.setStatus,
-                sqft: sel.sqft,
-                bighaSqFt: state.bighaSqFt
+                status: btn.dataset.setStatus
               });
             }
           });
-        });
-        document.getElementById('inp-sqft')?.addEventListener('change', (e) => {
-          const sel = PLOTS.find((p) => p.id === state.selectedId);
-          const val = Number(e.target.value);
-          if (sel && val >= 100) {
-            syncPlotToServer({ plotId: sel.id, status: sel.status, sqft: val, bighaSqFt: state.bighaSqFt });
-          }
-        });
-        document.getElementById('inp-bigha-unit')?.addEventListener('change', (e) => {
-          const val = Number(e.target.value);
-          if (val >= 1000) {
-            const plotsMap = {};
-            PLOTS.forEach((p) => { plotsMap[p.id] = { status: p.status, sqft: p.sqft }; });
-            syncPlotToServer({ plot_states: { bighaSqFt: val, plots: plotsMap } });
-          }
         });
         document.getElementById('btn-reset')?.addEventListener('click', () => {
           syncPlotToServer({ reset: true });
