@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>70 Bigha 3D Plotting Map &amp; Admin Panel</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #273449;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.16);
+      --blue: #3b82f6;
+      --blue-soft: rgba(59, 130, 246, 0.16);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.16);
+    }
+    body.light {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-2: #f8fafc;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #0284c7;
+      --green: #16a34a;
+      --green-soft: rgba(22, 163, 74, 0.14);
+      --blue: #2563eb;
+      --blue-soft: rgba(37, 99, 235, 0.14);
+      --red: #dc2626;
+      --red-soft: rgba(220, 38, 38, 0.14);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .app {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 16px;
+      display: grid;
+      grid-template-columns: 1fr 350px;
+      gap: 16px;
+    }
+    @media (max-width: 960px) { .app { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .topbar {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .title-group h1 { margin: 0; font-size: 16px; font-weight: 700; }
+    .title-group p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .seg {
+      display: inline-flex;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 3px;
+      gap: 2px;
+    }
+    .seg button, .btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .seg button.active { background: var(--accent); color: #ffffff; }
+    .seg button.active-green { background: var(--green); color: #ffffff; }
+    .seg button.active-blue { background: var(--blue); color: #ffffff; }
+    .seg button.active-red { background: var(--red); color: #ffffff; }
+    .btn {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .btn.admin-on { background: #f59e0b; border-color: #f59e0b; color: #0f172a; }
+    .canvas-wrap {
+      position: relative;
+      height: 580px;
+      min-height: 400px;
+      user-select: none;
+      touch-action: none;
+    }
+    @media (max-width: 640px) { .canvas-wrap { height: 420px; } }
+    canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+    .hud-bottom {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .pill {
+      pointer-events: auto;
+      background: rgba(15, 23, 42, 0.86);
+      backdrop-filter: blur(8px);
+      color: #f8fafc;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+    body.light .pill {
+      background: rgba(255, 255, 255, 0.92);
+      color: #0f172a;
+      border-color: rgba(15, 23, 42, 0.16);
+    }
+    .dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+    .sidebar { display: flex; flex-direction: column; gap: 14px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .stat-box {
+      padding: 9px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      text-align: center;
+    }
+    .stat-box.green { background: var(--green-soft); border-color: rgba(34, 197, 94, 0.35); }
+    .stat-box.blue { background: var(--blue-soft); border-color: rgba(59, 130, 246, 0.35); }
+    .stat-box.red { background: var(--red-soft); border-color: rgba(239, 68, 68, 0.35); }
+    .stat-num { font-size: 20px; font-weight: 800; line-height: 1.1; }
+    .stat-lbl { font-size: 11px; color: var(--muted); margin-top: 3px; }
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .status-badge.available { background: var(--green-soft); color: var(--green); }
+    .status-badge.booked { background: var(--blue-soft); color: var(--blue); }
+    .status-badge.sold { background: var(--red-soft); color: var(--red); }
+    .detail-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .detail-row:last-child { border-bottom: 0; }
+    .detail-row span:first-child { color: var(--muted); }
+    .status-actions {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .status-btn {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 6px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      background: var(--surface-2);
+      color: var(--text);
+    }
+    .status-btn.g.active { background: var(--green); border-color: var(--green); color: #fff; }
+    .status-btn.b.active { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .status-btn.r.active { background: var(--red); border-color: var(--red); color: #fff; }
+    .input-row {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .input-row label {
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .input-row input {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 12px;
+    }
+    .plot-grid-list {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      max-height: 170px;
+      overflow-y: auto;
+    }
+    .p-chip {
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 5px 4px;
+      font-size: 12px;
+      font-weight: 700;
+      text-align: center;
+      cursor: pointer;
+      background: var(--surface-2);
+      color: var(--text);
+    }
+    .p-chip.available { border-color: rgba(34, 197, 94, 0.55); color: var(--green); }
+    .p-chip.booked { border-color: rgba(59, 130, 246, 0.55); color: var(--blue); }
+    .p-chip.sold { border-color: rgba(239, 68, 68, 0.55); color: var(--red); }
+    .p-chip.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .embed-code {
+      width: 100%;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+      resize: none;
+    }
+    .note { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="panel">
+      <div class="topbar">
+        <div class="title-group">
+          <h1>70 बीघा प्लॉटिंग मैप (Rotated 3D Layout &mdash; North &rarr; East)</h1>
+          <p>किसी भी प्लॉट पर क्लिक करें &mdash; ग्रीन: उपलब्ध | ब्लू: बुक | रेड: बिका हुआ</p>
+        </div>
+        <div class="controls">
+          <div class="seg" role="group" aria-label="Filter status">
+            <button data-filter="all" class="active">All</button>
+            <button data-filter="available">Available</button>
+            <button data-filter="booked">Booked</button>
+            <button data-filter="sold">Sold</button>
+          </div>
+          <div class="seg" role="group" aria-label="Camera">
+            <button data-cam="3d" class="active">3D</button>
+            <button data-cam="top">Top</button>
+          </div>
+          <button id="btn-admin" class="btn">Admin Panel</button>
+          <button id="btn-theme" class="btn">Light</button>
+        </div>
+      </div>
+
+      <div class="canvas-wrap">
+        <canvas id="scene"></canvas>
+        <div class="hud-bottom">
+          <div class="pill">
+            <span><i class="dot" style="background:#22c55e;"></i>Available (उपलब्ध)</span>
+            <span><i class="dot" style="background:#3b82f6;"></i>Booked (बुक)</span>
+            <span><i class="dot" style="background:#ef4444;"></i>Sold (बिका हुआ)</span>
+          </div>
+          <div class="pill" id="hud-info">Plot 1: Available</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar">
+      <div class="card">
+        <h2>Plot Availability (70 Bigha Total)</h2>
+        <div class="stats">
+          <div class="stat-box green">
+            <div class="stat-num" id="count-avail">0</div>
+            <div class="stat-lbl">Available (Green)</div>
+          </div>
+          <div class="stat-box blue">
+            <div class="stat-num" id="count-booked">0</div>
+            <div class="stat-lbl">Booked (Blue)</div>
+          </div>
+          <div class="stat-box red">
+            <div class="stat-num" id="count-sold">0</div>
+            <div class="stat-lbl">Sold (Red)</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Selected Plot Details</h2>
+        <div id="detail-box"></div>
+      </div>
+
+      <div class="card" id="admin-card">
+        <h2>Admin Panel (एडमिन कंट्रोल)</h2>
+        <p class="note" style="margin-top:0;margin-bottom:8px;">यहाँ से किसी भी प्लॉट का स्टेटस व साइज़ बदलें (ब्राउज़र में ऑटो-सेव):</p>
+        <div class="status-actions">
+          <button class="status-btn g" data-set-status="available">Green: Available</button>
+          <button class="status-btn b" data-set-status="booked">Blue: Booked</button>
+          <button class="status-btn r" data-set-status="sold">Red: Sold</button>
+        </div>
+        <div class="input-row">
+          <label>
+            Size (Sq.Ft.)
+            <input type="number" id="inp-sqft" min="100" step="50" />
+          </label>
+          <label>
+            Bigha Unit (Sq.Ft./Bigha)
+            <input type="number" id="inp-bigha-unit" value="27225" step="25" />
+          </label>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:10px;">
+          <button id="btn-export-json" class="btn" style="flex:1;">Copy Status JSON</button>
+          <button id="btn-reset" class="btn">Reset</button>
+        </div>
+        <span id="admin-msg" class="note"></span>
+      </div>
+
+      <div class="card">
+        <h2>All Plots</h2>
+        <div class="plot-grid-list" id="plot-grid-list"></div>
+      </div>
+
+      <div class="card" id="embed-card">
+        <h2>Embed on Website</h2>
+        <textarea class="embed-code" rows="3" readonly id="embed-snippet">&lt;iframe src="amausi-70bigha-map/index.html?mode=public" width="100%" height="640" style="border:0;border-radius:14px;" loading="lazy"&gt;&lt;/iframe&gt;</textarea>
+        <div style="margin-top:8px;display:flex;gap:8px;align-items:center;">
+          <button id="btn-copy" class="btn" style="flex:1;">Copy Embed Code</button>
+          <span id="copy-status" class="note" style="margin:0;"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'amausi_70bigha_plots_v1';
+    const isPublicMode = new URLSearchParams(window.location.search).get('mode') === 'public';
+
+    const canvas = document.getElementById('scene');
+    const ctx = canvas.getContext('2d');
+
+    const state = {
+      filter: 'all',
+      adminOpen: !isPublicMode,
+      selectedId: 'Plot 1',
+      bighaSqFt: 27225,
+      yaw: 0.16,
+      pitch: 0.80,
+      zoom: 1.0,
+      panX: 0,
+      panY: 4,
+      light: false,
+      dragging: false,
+      moved: false,
+      lastX: 0,
+      lastY: 0,
+      screenPolys: []
+    };
+
+    if (isPublicMode) {
+      document.getElementById('admin-card').classList.add('hidden');
+      document.getElementById('embed-card').classList.add('hidden');
+      document.getElementById('btn-admin').classList.add('hidden');
+    }
+
+    // Rotated & expanded 70 Bigha layout:
+    // Main Highway runs North-South on left-center; North (N) points Right/East-South-East
+    const RIGHT_BOUNDARY = [
+      [-18, -162], [142, -122], [178, 42], [134, 162], [-12, 162]
+    ];
+    const LEFT_BOUNDARY = [
+      [-154, -108], [-46, -114], [-40, 54], [-138, 72]
+    ];
+
+    function clipRectToPoly(rectPoly, clipPoly) {
+      let output = rectPoly.slice();
+      for (let i = 0; i < clipPoly.length; i++) {
+        const a = clipPoly[i], b = clipPoly[(i + 1) % clipPoly.length];
+        const input = output; output = [];
+        if (!input.length) break;
+        const inside = p => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) >= -1e-6;
+        const intersect = (p1, p2) => {
+          const A1 = b[1] - a[1], B1 = a[0] - b[0], C1 = A1 * a[0] + B1 * a[1];
+          const A2 = p2[1] - p1[1], B2 = p1[0] - p2[0], C2 = A2 * p1[0] + B2 * p1[1];
+          const det = A1 * B2 - A2 * B1;
+          if (Math.abs(det) < 1e-8) return p2;
+          return [(B2 * C1 - B1 * C2) / det, (A1 * C2 - A2 * C1) / det];
+        };
+        let s = input[input.length - 1];
+        for (const e of input) {
+          if (inside(e)) { if (!inside(s)) output.push(intersect(s, e)); output.push(e); }
+          else if (inside(s)) { output.push(intersect(s, e)); }
+          s = e;
+        }
+      }
+      return output;
+    }
+
+    function polyArea(pts) {
+      let a = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % pts.length];
+        a += x1 * y2 - x2 * y1;
+      }
+      return Math.abs(a) / 2;
+    }
+
+    function polyCenter(pts) {
+      return [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
+    }
+
+    const PLOTS = [];
+    const INTERNAL_ROADS = [];
+    const DEFAULT_BOOKED = new Set([4, 9, 15, 22, 29, 36, 42, 48]);
+    const DEFAULT_SOLD = new Set([2, 7, 12, 18, 25, 33, 39, 45, 51]);
+
+    function buildPlots() {
+      // Horizontal double-loaded plot rows inside Right/Main 70-Bigha Sector
+      const rowBands = [
+        [-152, -126, 'Sector A · Row 1'],
+        [-124, -98, 'Sector A · Row 2'],
+        [-84, -58, 'Sector A · Row 3'],
+        [-56, -30, 'Sector A · Row 4'],
+        [-16, 10, 'Sector B · Row 5'],
+        [12, 38, 'Sector B · Row 6'],
+        [52, 78, 'Sector B · Row 7'],
+        [80, 106, 'Sector C · Row 8'],
+        [120, 146, 'Sector C · Row 9']
+      ];
+      // Horizontal internal roads between double rows
+      [[-97, -85], [-29, -17], [39, 51], [107, 119]].forEach(([ry0, ry1]) => {
+        const rd = clipRectToPoly([[-20, ry0], [182, ry0], [182, ry1], [-20, ry1]], RIGHT_BOUNDARY);
+        if (rd.length >= 3 && polyArea(rd) > 60) INTERNAL_ROADS.push(rd);
+      });
+
+      const colRanges = [
+        [-12, 18], [20, 50], [52, 82], [84, 114], [116, 146], [148, 174]
+      ];
+
+      let num = 1;
+      for (const [y0, y1, rowName] of rowBands) {
+        for (let ci = 0; ci < colRanges.length; ci++) {
+          const [x0, x1] = colRanges[ci];
+          const clipped = clipRectToPoly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], RIGHT_BOUNDARY);
+          if (clipped.length >= 3 && polyArea(clipped) >= 260) {
+            const c = polyCenter(clipped);
+            // Leave one central pocket open as Green Park
+            if (c[0] > 82 && c[0] < 118 && c[1] > -60 && c[1] < -28) continue;
+            const status = DEFAULT_SOLD.has(num) ? 'sold' : (DEFAULT_BOOKED.has(num) ? 'booked' : 'available');
+            PLOTS.push({
+              id: `Plot ${num}`,
+              shortId: `P-${num}`,
+              num,
+              rowName,
+              access: ci === 0 ? 'Main Highway + Internal Rd' : 'Internal 30ft Road',
+              poly: clipped,
+              areaRaw: polyArea(clipped),
+              status
+            });
+            num++;
+          }
+        }
+      }
+
+      // Left / West Sector across the highway
+      const leftRoad = clipRectToPoly([[-158, -28], [-38, -28], [-38, -16], [-158, -16]], LEFT_BOUNDARY);
+      if (leftRoad.length >= 3) INTERNAL_ROADS.push(leftRoad);
+
+      const leftRows = [[-102, -74, 'West Sector · Row 1'], [-72, -44, 'West Sector · Row 2'], [-14, 14, 'West Sector · Row 3'], [16, 46, 'West Sector · Row 4']];
+      const leftCols = [[-146, -112], [-110, -76], [-74, -44]];
+      for (const [y0, y1, rowName] of leftRows) {
+        for (let ci = 0; ci < leftCols.length; ci++) {
+          const [x0, x1] = leftCols[ci];
+          const clipped = clipRectToPoly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], LEFT_BOUNDARY);
+          if (clipped.length >= 3 && polyArea(clipped) >= 260) {
+            const status = DEFAULT_SOLD.has(num) ? 'sold' : (DEFAULT_BOOKED.has(num) ? 'booked' : 'available');
+            PLOTS.push({
+              id: `Plot ${num}`,
+              shortId: `P-${num}`,
+              num,
+              rowName,
+              access: ci === 2 ? 'Main Highway + Lane' : 'West Sector Lane',
+              poly: clipped,
+              areaRaw: polyArea(clipped),
+              status
+            });
+            num++;
+          }
+        }
+      }
+
+      // Allocate ~52.5 Bigha net plotted area (out of 70 Bigha total, ~25% roads & open parks)
+      const totalRaw = PLOTS.reduce((s, p) => s + p.areaRaw, 0);
+      const netBigha = 52.5;
+      PLOTS.forEach(p => {
+        const bighaShare = (p.areaRaw / totalRaw) * netBigha;
+        p.sqft = Math.round((bighaShare * state.bighaSqFt) / 50) * 50;
+      });
+    }
+
+    function loadSaved() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+        if (!saved) return;
+        if (saved.bighaSqFt) state.bighaSqFt = Number(saved.bighaSqFt);
+        if (saved.plots) {
+          PLOTS.forEach(p => {
+            if (saved.plots[p.id]) {
+              if (saved.plots[p.id].status) p.status = saved.plots[p.id].status;
+              if (saved.plots[p.id].sqft) p.sqft = Number(saved.plots[p.id].sqft);
+            }
+          });
+        }
+      } catch {}
+    }
+
+    function saveState() {
+      const plotsMap = {};
+      PLOTS.forEach(p => { plotsMap[p.id] = { status: p.status, sqft: p.sqft }; });
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ bighaSqFt: state.bighaSqFt, plots: plotsMap }));
+    }
+
+    buildPlots();
+    loadSaved();
+    document.getElementById('inp-bigha-unit').value = state.bighaSqFt;
+
+    const STATUS_COLORS = { available: '#22c55e', booked: '#3b82f6', sold: '#ef4444' };
+
+    function resize() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function project(wx, wy, wz, w, h) {
+      const cosY = Math.cos(state.yaw), sinY = Math.sin(state.yaw);
+      const rx = wx * cosY - wy * sinY, ry = wx * sinY + wy * cosY;
+      const cosP = Math.cos(state.pitch), sinP = Math.sin(state.pitch);
+      const depth = -ry * sinP - wz * cosP;
+      const p = 950 / Math.max(180, 950 + depth);
+      const scale = Math.min(w, h) / 400 * state.zoom;
+      return {
+        x: w / 2 + state.panX + rx * scale * p,
+        y: h / 2 + state.panY + (ry * cosP - wz * sinP) * scale * p,
+        depth
+      };
+    }
+
+    function shadeHex(hex, factor) {
+      const n = parseInt(hex.slice(1), 16);
+      const r = Math.max(0, Math.min(255, Math.round(((n >> 16) & 255) * factor)));
+      const g = Math.max(0, Math.min(255, Math.round(((n >> 8) & 255) * factor)));
+      const b = Math.max(0, Math.min(255, Math.round((n & 255) * factor)));
+      return `rgb(${r},${g},${b})`;
+    }
+
+    function drawPoly(pts, fill, stroke, lw = 1) {
+      if (!pts.length) return;
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+    }
+
+    function buildPrism(poly, z0, z1, baseColor, strokeColor, w, h) {
+      const top = poly.map(([x, y]) => project(x, y, z1, w, h));
+      const bot = poly.map(([x, y]) => project(x, y, z0, w, h));
+      const avgDepth = top.reduce((s, p) => s + p.depth, 0) / top.length;
+      const sides = [];
+      for (let i = 0; i < poly.length; i++) {
+        const j = (i + 1) % poly.length;
+        const a = top[i], b = top[j], c = bot[j], d = bot[i];
+        if ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) > 0) {
+          const dx = poly[j][0] - poly[i][0], dy = poly[j][1] - poly[i][1];
+          const len = Math.hypot(dx, dy) || 1;
+          const shade = 0.62 + Math.max(-0.2, Math.min(0.22, ((dy / len) * 0.55 + (-dx / len) * 0.65) * 0.22));
+          sides.push({ pts: [a, b, c, d], depth: (a.depth + b.depth + c.depth + d.depth) / 4, fill: shadeHex(baseColor, shade) });
+        }
+      }
+      return { top, sides, avgDepth, baseColor, strokeColor };
+    }
+
+    function render() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const w = rect.width, h = rect.height;
+      ctx.clearRect(0, 0, w, h);
+
+      ctx.fillStyle = state.light ? '#e2e8f0' : '#0b1220';
+      ctx.fillRect(0, 0, w, h);
+
+      const slab = buildPrism([[-185, -182], [198, -182], [198, 182], [-185, 182]], -8, 0, state.light ? '#cbd5e1' : '#1e293b', state.light ? '#94a3b8' : '#334155', w, h);
+      slab.sides.forEach(s => drawPoly(s.pts, s.fill, state.light ? '#94a3b8' : '#334155', 0.8));
+      drawPoly(slab.top, state.light ? '#f1f5f9' : '#182235', state.light ? '#94a3b8' : '#334155', 1.2);
+
+      [RIGHT_BOUNDARY, LEFT_BOUNDARY].forEach(b => {
+        drawPoly(b.map(([x, y]) => project(x, y, 0.8, w, h)), state.light ? '#dbe4ee' : '#1e293b', state.light ? '#64748b' : '#475569', 1.4);
+      });
+
+      INTERNAL_ROADS.forEach(road => {
+        drawPoly(road.map(([x, y]) => project(x, y, 1.3, w, h)), state.light ? '#64748b' : '#0f172a', state.light ? '#475569' : '#334155', 0.8);
+      });
+
+      // Vertical North-South Main Highway
+      const highway = [[-37, -176], [-21, -176], [-15, 176], [-33, 176]].map(([x, y]) => project(x, y, 1.6, w, h));
+      drawPoly(highway, state.light ? '#475569' : '#090e1a', state.light ? '#334155' : '#475569', 1.2);
+      ctx.save();
+      ctx.setLineDash([8, 6]);
+      const hT = project(-29, -170, 1.9, w, h), hB = project(-24, 170, 1.9, w, h);
+      ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(hT.x, hT.y); ctx.lineTo(hB.x, hB.y); ctx.stroke();
+      ctx.restore();
+
+      const items = PLOTS.map(plot => {
+        const isSel = state.selectedId === plot.id;
+        const dimmed = state.filter !== 'all' && state.filter !== plot.status;
+        const color = dimmed ? '#475569' : STATUS_COLORS[plot.status];
+        const hTop = dimmed ? 4 : (isSel ? 17 : 10);
+        return { plot, isSel, dimmed, color, prism: buildPrism(plot.poly, 1.5, hTop, color, isSel ? '#ffffff' : '#0f172a', w, h) };
+      });
+      items.sort((a, b) => b.prism.avgDepth - a.prism.avgDepth);
+      state.screenPolys = [];
+
+      items.forEach(({ plot, isSel, dimmed, color, prism }) => {
+        prism.sides.sort((a, b) => b.depth - a.depth);
+        prism.sides.forEach(s => drawPoly(s.pts, s.fill, isSel ? '#ffffff' : 'rgba(15,23,42,0.45)', isSel ? 1.4 : 0.7));
+        drawPoly(prism.top, isSel ? shadeHex(color, 1.15) : color, prism.strokeColor, isSel ? 2.4 : 1.0);
+        state.screenPolys.push({ id: plot.id, pts: prism.top });
+
+        if (!dimmed) {
+          const cx = prism.top.reduce((s, p) => s + p.x, 0) / prism.top.length;
+          const cy = prism.top.reduce((s, p) => s + p.y, 0) / prism.top.length;
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '700 12px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(plot.shortId, cx, cy + 4);
+        }
+      });
+
+      // Rotated Compass: North points to the Right / East-South-East
+      const c0 = project(-135, 130, 3, w, h);
+      const cN = project(-105, 142, 3, w, h);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.moveTo(c0.x, c0.y); ctx.lineTo(cN.x, cN.y); ctx.stroke();
+      ctx.fillStyle = '#ef4444';
+      ctx.font = '700 12px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('N →', cN.x + 4, cN.y + 4);
+    }
+
+    function updateUI() {
+      const avail = PLOTS.filter(p => p.status === 'available').length;
+      const booked = PLOTS.filter(p => p.status === 'booked').length;
+      const sold = PLOTS.filter(p => p.status === 'sold').length;
+      document.getElementById('count-avail').textContent = avail;
+      document.getElementById('count-booked').textContent = booked;
+      document.getElementById('count-sold').textContent = sold;
+
+      const sel = PLOTS.find(p => p.id === state.selectedId) || PLOTS[0];
+      const labels = {
+        available: 'Available (उपलब्ध)',
+        booked: 'Booked (बुक किया हुआ)',
+        sold: 'Sold (बिक चुका)'
+      };
+      const gaj = Math.round(sel.sqft / 9);
+      const bighaPart = (sel.sqft / state.bighaSqFt).toFixed(2);
+
+      document.getElementById('detail-box').innerHTML = `
+        <div class="detail-row"><span>Plot Number</span><strong>${sel.id}</strong></div>
+        <div class="detail-row"><span>Status</span><span class="status-badge ${sel.status}">${labels[sel.status]}</span></div>
+        <div class="detail-row"><span>Approx Size</span><strong>${sel.sqft.toLocaleString()} sq.ft. (~${gaj.toLocaleString()} गज)</strong></div>
+        <div class="detail-row"><span>Bigha Share</span><strong>~${bighaPart} बीघा (of 70 Bigha)</strong></div>
+        <div class="detail-row"><span>Location</span><strong>${sel.rowName} &bull; ${sel.access}</strong></div>
+      `;
+
+      document.getElementById('hud-info').textContent = `${sel.id}: ${labels[sel.status]} • ${sel.sqft.toLocaleString()} sq.ft.`;
+      document.getElementById('inp-sqft').value = sel.sqft;
+
+      document.querySelectorAll('[data-set-status]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.setStatus === sel.status);
+      });
+
+      const grid = document.getElementById('plot-grid-list');
+      grid.innerHTML = '';
+      PLOTS.forEach(p => {
+        const b = document.createElement('button');
+        b.className = `p-chip ${p.status} ${p.id === state.selectedId ? 'selected' : ''}`;
+        b.textContent = p.shortId;
+        b.title = p.id;
+        b.onclick = () => { state.selectedId = p.id; updateUI(); };
+        grid.appendChild(b);
+      });
+    }
+
+    function pointInPoly(x, y, pts) {
+      let inside = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const xi = pts[i].x, yi = pts[i].y, xj = pts[j].x, yj = pts[j].y;
+        if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-6) + xi)) inside = !inside;
+      }
+      return inside;
+    }
+
+    canvas.addEventListener('pointerdown', e => {
+      state.dragging = true; state.moved = false; state.lastX = e.clientX; state.lastY = e.clientY;
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!state.dragging) return;
+      const dx = e.clientX - state.lastX, dy = e.clientY - state.lastY;
+      if (Math.hypot(dx, dy) > 3) state.moved = true;
+      state.yaw += dx * 0.008;
+      state.pitch = Math.max(0.05, Math.min(1.38, state.pitch + dy * 0.007));
+      state.lastX = e.clientX; state.lastY = e.clientY;
+    });
+    canvas.addEventListener('pointerup', e => {
+      state.dragging = false;
+      if (!state.moved) {
+        const r = canvas.getBoundingClientRect();
+        const px = e.clientX - r.left, py = e.clientY - r.top;
+        for (let i = state.screenPolys.length - 1; i >= 0; i--) {
+          if (pointInPoly(px, py, state.screenPolys[i].pts)) {
+            state.selectedId = state.screenPolys[i].id;
+            updateUI();
+            break;
+          }
+        }
+      }
+    });
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      state.zoom = Math.max(0.65, Math.min(2.2, state.zoom - e.deltaY * 0.001));
+    }, { passive: false });
+
+    document.querySelectorAll('[data-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-filter]').forEach(b => b.className = '');
+        const f = btn.dataset.filter;
+        state.filter = f;
+        btn.className = f === 'available' ? 'active-green' : (f === 'booked' ? 'active-blue' : (f === 'sold' ? 'active-red' : 'active'));
+      });
+    });
+
+    document.querySelectorAll('[data-cam]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-cam]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        if (btn.dataset.cam === '3d') { state.yaw = 0.16; state.pitch = 0.80; state.zoom = 1.0; }
+        else { state.yaw = 0; state.pitch = 0.05; state.zoom = 0.98; }
+      });
+    });
+
+    document.getElementById('btn-admin').addEventListener('click', () => {
+      state.adminOpen = !state.adminOpen;
+      document.getElementById('admin-card').classList.toggle('hidden', !state.adminOpen);
+      document.getElementById('btn-admin').classList.toggle('admin-on', state.adminOpen);
+    });
+    document.getElementById('btn-admin').classList.toggle('admin-on', state.adminOpen);
+
+    document.querySelectorAll('[data-set-status]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sel = PLOTS.find(p => p.id === state.selectedId);
+        if (sel) { sel.status = btn.dataset.setStatus; saveState(); updateUI(); }
+      });
+    });
+
+    document.getElementById('inp-sqft').addEventListener('change', e => {
+      const sel = PLOTS.find(p => p.id === state.selectedId);
+      const val = Number(e.target.value);
+      if (sel && val >= 100) { sel.sqft = val; saveState(); updateUI(); }
+    });
+
+    document.getElementById('inp-bigha-unit').addEventListener('change', e => {
+      const val = Number(e.target.value);
+      if (val >= 1000) { state.bighaSqFt = val; saveState(); updateUI(); }
+    });
+
+    document.getElementById('btn-export-json').addEventListener('click', () => {
+      const data = PLOTS.map(p => ({ plot: p.id, status: p.status, sqft: p.sqft }));
+      navigator.clipboard?.writeText(JSON.stringify(data, null, 2));
+      document.getElementById('admin-msg').textContent = 'Plot JSON copied!';
+      setTimeout(() => { document.getElementById('admin-msg').textContent = ''; }, 1800);
+    });
+
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      localStorage.removeItem(STORAGE_KEY);
+      PLOTS.length = 0;
+      INTERNAL_ROADS.length = 0;
+      state.bighaSqFt = 27225;
+      document.getElementById('inp-bigha-unit').value = 27225;
+      buildPlots();
+      updateUI();
+    });
+
+    document.getElementById('btn-theme').addEventListener('click', e => {
+      state.light = !state.light;
+      document.body.classList.toggle('light', state.light);
+      e.target.textContent = state.light ? 'Dark' : 'Light';
+    });
+
+    document.getElementById('btn-copy').addEventListener('click', () => {
+      const box = document.getElementById('embed-snippet');
+      box.select();
+      navigator.clipboard?.writeText(box.value);
+      document.getElementById('copy-status').textContent = 'Copied!';
+      setTimeout(() => { document.getElementById('copy-status').textContent = ''; }, 1800);
+    });
+
+    function loop() { render(); requestAnimationFrame(loop); }
+    window.addEventListener('resize', resize);
+    resize();
+    updateUI();
+    loop();
+  </script>
+  <script src="/maps/farmov-map-bridge.js?v=1"></script>
+  <script>
+    window.FARMOV_MAP_BRIDGE?.attach({
+      PLOTS,
+      state,
+      updateUI,
+      propertyTitleFallback: 'Amausi Extended Commercial Plot (70 Bigha)',
+      propertyLocationFallback: 'Lucknow-Kanpur Road Corridor, Amausi, Lucknow, UP'
+    });
+  </script>
+</body>
+</html>

@@ -4,6 +4,7 @@ import path from 'node:path';
 
 const ALLOWED_IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.avif', '.gif']);
 const ALLOWED_VIDEO_EXT = new Set(['.mp4', '.webm', '.mov', '.m4v']);
+const ALLOWED_HTML_EXT = new Set(['.html', '.htm']);
 
 export function readRequestBody(req, maxBytes = 64 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -105,11 +106,15 @@ export async function parseMultipartForm(req, uploadDirs) {
                 ALLOWED_VIDEO_EXT.has(ext) || mimeType.startsWith('video/');
               const isImage =
                 ALLOWED_IMAGE_EXT.has(ext) || mimeType.startsWith('image/');
+              const isHtml =
+                Boolean(uploadDirs?.allowHtml) &&
+                (ALLOWED_HTML_EXT.has(ext) || mimeType.includes('text/html'));
 
-              if (isImage || isVideo) {
-                const storedName = sanitizeFilename(filename, isVideo ? '.mp4' : '.png');
+              if (isImage || isVideo || isHtml) {
+                const storedName = sanitizeFilename(filename, isHtml ? '.html' : isVideo ? '.mp4' : '.png');
                 const resolvedMime =
-                  mimeType || (isVideo ? 'video/mp4' : ext === '.png' ? 'image/png' : 'image/jpeg');
+                  mimeType ||
+                  (isHtml ? 'text/html; charset=utf-8' : isVideo ? 'video/mp4' : ext === '.png' ? 'image/png' : 'image/jpeg');
 
                 if (uploadDirs?.memoryOnly) {
                   if (!files[fieldName]) files[fieldName] = [];
@@ -117,27 +122,33 @@ export async function parseMultipartForm(req, uploadDirs) {
                     originalName: filename,
                     storedName,
                     isVideo,
+                    isHtml,
                     mimeType: resolvedMime,
                     size: bodyBuf.length,
                     buffer: bodyBuf
                   });
                 } else {
-                  const targetDir = isVideo
-                    ? uploadDirs.videos || uploadDirs.default
-                    : uploadDirs.images || uploadDirs.default;
+                  const targetDir = isHtml
+                    ? uploadDirs.maps || uploadDirs.default
+                    : isVideo
+                      ? uploadDirs.videos || uploadDirs.default
+                      : uploadDirs.images || uploadDirs.default;
                   fs.mkdirSync(targetDir, { recursive: true });
                   const fullPath = path.join(targetDir, storedName);
                   fs.writeFileSync(fullPath, bodyBuf);
 
-                  const publicPrefix = isVideo
-                    ? uploadDirs.videosUrlPrefix || uploadDirs.defaultUrlPrefix
-                    : uploadDirs.imagesUrlPrefix || uploadDirs.defaultUrlPrefix;
+                  const publicPrefix = isHtml
+                    ? uploadDirs.mapsUrlPrefix || uploadDirs.defaultUrlPrefix
+                    : isVideo
+                      ? uploadDirs.videosUrlPrefix || uploadDirs.defaultUrlPrefix
+                      : uploadDirs.imagesUrlPrefix || uploadDirs.defaultUrlPrefix;
 
                   if (!files[fieldName]) files[fieldName] = [];
                   files[fieldName].push({
                     originalName: filename,
                     storedName,
                     isVideo,
+                    isHtml,
                     mimeType: resolvedMime,
                     size: bodyBuf.length,
                     url: `${publicPrefix}/${storedName}`

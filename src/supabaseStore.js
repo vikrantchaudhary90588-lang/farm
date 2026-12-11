@@ -146,6 +146,10 @@ export function createSupabaseStore({ url, serviceRoleKey }) {
           ...data,
           photos_json: Array.isArray(data.photos_json) ? data.photos_json : JSON.parse(data.photos_json || '[]'),
           videos_json: Array.isArray(data.videos_json) ? data.videos_json : JSON.parse(data.videos_json || '[]'),
+          plot_states_json:
+            data.plot_states_json && typeof data.plot_states_json === 'object'
+              ? data.plot_states_json
+              : JSON.parse(data.plot_states_json || '{}'),
           is_published: Boolean(data.is_published),
           featured: Boolean(data.featured)
         }
@@ -154,14 +158,32 @@ export function createSupabaseStore({ url, serviceRoleKey }) {
     },
 
     async updateProperty(id, data) {
+      const payload = {
+        ...data,
+        photos_json: Array.isArray(data.photos_json) ? data.photos_json : JSON.parse(data.photos_json || '[]'),
+        videos_json: Array.isArray(data.videos_json) ? data.videos_json : JSON.parse(data.videos_json || '[]'),
+        is_published: Boolean(data.is_published),
+        featured: Boolean(data.featured),
+        updated_at: new Date().toISOString()
+      };
+      if (data.plot_states_json !== undefined) {
+        payload.plot_states_json =
+          typeof data.plot_states_json === 'object' && data.plot_states_json !== null
+            ? data.plot_states_json
+            : JSON.parse(data.plot_states_json || '{}');
+      }
+      const rows = await rest(`/properties?id=eq.${Number(id)}`, {
+        method: 'PATCH',
+        body: payload
+      });
+      return Array.isArray(rows) ? rows[0] : rows;
+    },
+
+    async updatePropertyPlots(id, plotStatesObj) {
       const rows = await rest(`/properties?id=eq.${Number(id)}`, {
         method: 'PATCH',
         body: {
-          ...data,
-          photos_json: Array.isArray(data.photos_json) ? data.photos_json : JSON.parse(data.photos_json || '[]'),
-          videos_json: Array.isArray(data.videos_json) ? data.videos_json : JSON.parse(data.videos_json || '[]'),
-          is_published: Boolean(data.is_published),
-          featured: Boolean(data.featured),
+          plot_states_json: plotStatesObj || {},
           updated_at: new Date().toISOString()
         }
       });
@@ -280,7 +302,8 @@ export function createSupabaseStore({ url, serviceRoleKey }) {
 
     async saveUploadedFile(kind, fileObj) {
       const bucket = kind === 'sell' ? 'sell-submissions' : 'property-media';
-      const folder = kind === 'sell' ? '' : fileObj.isVideo ? 'videos/' : 'properties/';
+      const folder =
+        kind === 'sell' ? '' : fileObj.isHtml ? 'maps/' : fileObj.isVideo ? 'videos/' : 'properties/';
       const objectPath = `${folder}${fileObj.storedName}`;
       const uploadUrl = `${baseUrl}/storage/v1/object/${bucket}/${objectPath}`;
 

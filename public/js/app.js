@@ -20,7 +20,7 @@ const state = {
     hero_show_orbit_animation: 'true',
     categories_heading: 'Select a Property Category',
     categories_subtitle:
-      'FARMOV connects serious property buyers, landowners, businesses, and developers. Click any category square to reveal listings, then click Get Info to flip for full specs and Google Maps directions.',
+      'FARMOV connects serious property buyers, landowners, businesses, and developers. Click any category square to reveal listings, then click Get Info to flip for full specs and interactive 3D Plot Maps.',
     cat_commercial_title: 'Commercial Properties',
     cat_commercial_desc:
       'Grade-A corporate plazas, IT hubs, high-street retail & institutional commercial assets.',
@@ -294,13 +294,40 @@ function getFilteredProperties() {
   });
 }
 
+function resolvePlotMapUrl(prop) {
+  if (!prop) return '';
+  if (prop.plot_map_url && String(prop.plot_map_url).trim()) {
+    return String(prop.plot_map_url).trim();
+  }
+  const hay = `${prop.title || ''} ${prop.slug || ''} ${prop.location || ''} ${prop.city || ''}`.toLowerCase();
+  if (hay.includes('chakrata') || hay.includes('dehradun') || hay.includes('prem nagar')) {
+    return '/maps/dehradun-20bigha-map.html';
+  }
+  if (hay.includes('extended') || hay.includes('70')) {
+    return '/maps/amausi-70bigha-map.html';
+  }
+  if (hay.includes('amausi') || hay.includes('40')) {
+    return '/maps/amausi-40bigha-map.html';
+  }
+  return '';
+}
+
+function buildPlotMapSrc(prop, isPublic = true) {
+  const base = resolvePlotMapUrl(prop);
+  if (!base) return '';
+  const sep = base.includes('?') ? '&' : '?';
+  const wa = cleanWhatsappNumber();
+  const mode = isPublic ? 'mode=public' : 'admin=1';
+  return `${base}${sep}${mode}&propertyId=${encodeURIComponent(prop.id)}&wa=${encodeURIComponent(wa)}`;
+}
+
 function renderPropertyCardHtml(prop, idx) {
   const photos = prop.photos?.length ? prop.photos : ['/assets/properties/commercial-noida.jpg'];
   const currentIdx = state.photoIndices[prop.id] || 0;
   const activePhoto = photos[currentIdx % photos.length];
   const hasVideos = prop.videos && prop.videos.length > 0;
   const waUrl = buildPropertyWhatsappUrl(prop);
-  const mapsUrl = prop.maps_url || `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(prop.location)}`;
+  const plotMapSrc = buildPlotMapSrc(prop, true);
 
   return `
     <article class="property-card-shell" data-card-id="${prop.id}" style="--stagger:${idx}">
@@ -403,14 +430,17 @@ function renderPropertyCardHtml(prop, idx) {
           </div>
 
           <div class="card-back-footer">
-            <a
-              href="${escapeHtml(mapsUrl)}"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="btn btn-whatsapp btn-maps-full"
-            >
-              Google Maps Direction ↗
-            </a>
+            ${
+              plotMapSrc
+                ? `<button
+                    type="button"
+                    class="btn btn-whatsapp btn-maps-full"
+                    data-open-plot-map="${prop.id}"
+                  >
+                    Open Plot Map ↗
+                  </button>`
+                : ''
+            }
             <button
               type="button"
               class="btn btn-primary btn-back-prominent"
@@ -1039,12 +1069,16 @@ function renderQuizComparisonHtml(selectedProps) {
             <th class="quiz-compare-label-col">Quick Actions</th>
             ${selectedProps
               .map((prop) => {
-                const mapsUrl = prop.maps_url || `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(prop.location)}`;
+                const plotMapSrc = buildPlotMapSrc(prop, true);
                 const waUrl = buildPropertyWhatsappUrl(prop);
                 return `
                 <td>
                   <div style="display:grid;gap:0.45rem;">
-                    <a href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-dark" style="min-height:38px;padding:0.4rem 0.75rem;font-size:0.8rem;">Google Maps ↗</a>
+                    ${
+                      plotMapSrc
+                        ? `<button type="button" data-open-plot-map="${prop.id}" class="btn btn-dark" style="min-height:38px;padding:0.4rem 0.75rem;font-size:0.8rem;">Open Plot Map ↗</button>`
+                        : ''
+                    }
                     <a href="${escapeHtml(waUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp" style="min-height:38px;padding:0.4rem 0.75rem;font-size:0.8rem;">WhatsApp</a>
                   </div>
                 </td>
@@ -1935,6 +1969,7 @@ appRoot.addEventListener('click', (e) => {
     const id = Number(videoBtn.getAttribute('data-open-video'));
     const prop = state.properties.find((p) => p.id === id);
     if (prop && prop.videos?.length) {
+      mediaModal.querySelector('.modal-panel')?.classList.remove('is-plot-map');
       mediaModalTitle.textContent = `${prop.title} — Video Tour`;
       mediaModalBody.innerHTML = prop.videos
         .map(
@@ -1945,6 +1980,22 @@ appRoot.addEventListener('click', (e) => {
         `
         )
         .join('');
+      mediaModal.classList.add('is-open');
+    }
+    return;
+  }
+
+  const plotMapBtn = e.target.closest('[data-open-plot-map]');
+  if (plotMapBtn) {
+    const id = Number(plotMapBtn.getAttribute('data-open-plot-map'));
+    const prop = state.properties.find((p) => p.id === id);
+    const mapSrc = buildPlotMapSrc(prop, true);
+    if (prop && mapSrc) {
+      mediaModal.querySelector('.modal-panel')?.classList.add('is-plot-map');
+      mediaModalTitle.innerHTML = `${escapeHtml(prop.title)} — Interactive 3D Plot Map &nbsp;<a href="${escapeHtml(mapSrc)}" target="_blank" rel="noopener noreferrer" style="font-size:0.8rem;color:var(--light-green);text-decoration:underline;">Open Full Screen ↗</a>`;
+      mediaModalBody.innerHTML = `
+        <iframe src="${escapeHtml(mapSrc)}" title="${escapeHtml(prop.title)} 3D Plot Map" class="plot-map-frame" loading="eager"></iframe>
+      `;
       mediaModal.classList.add('is-open');
     }
   }
@@ -1971,12 +2022,14 @@ appRoot.addEventListener('input', (e) => {
 
 document.getElementById('closeMediaModal').addEventListener('click', () => {
   mediaModal.classList.remove('is-open');
+  mediaModal.querySelector('.modal-panel')?.classList.remove('is-plot-map');
   mediaModalBody.innerHTML = '';
 });
 
 mediaModal.addEventListener('click', (e) => {
   if (e.target === mediaModal) {
     mediaModal.classList.remove('is-open');
+    mediaModal.querySelector('.modal-panel')?.classList.remove('is-plot-map');
     mediaModalBody.innerHTML = '';
   }
 });

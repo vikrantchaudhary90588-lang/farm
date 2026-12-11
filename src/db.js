@@ -17,12 +17,24 @@ export function safeParseJsonArray(val) {
   }
 }
 
+export function safeParseJsonObject(val) {
+  if (val && typeof val === 'object' && !Array.isArray(val)) return val;
+  try {
+    const parsed = JSON.parse(val || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 export function hydrateProperty(row) {
   if (!row) return null;
   return {
     ...row,
     photos: safeParseJsonArray(row.photos_json),
     videos: safeParseJsonArray(row.videos_json),
+    plot_map_url: row.plot_map_url || '',
+    plot_states: safeParseJsonObject(row.plot_states_json),
     is_published: Boolean(row.is_published),
     featured: Boolean(row.featured)
   };
@@ -365,6 +377,8 @@ export async function createSqliteStore() {
       longitude TEXT NOT NULL DEFAULT '',
       photos_json TEXT NOT NULL DEFAULT '[]',
       videos_json TEXT NOT NULL DEFAULT '[]',
+      plot_map_url TEXT NOT NULL DEFAULT '',
+      plot_states_json TEXT NOT NULL DEFAULT '{}',
       is_published INTEGER NOT NULL DEFAULT 1,
       featured INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -435,6 +449,14 @@ export async function createSqliteStore() {
     );
   `);
 
+  const propCols = db.prepare("PRAGMA table_info('properties')").all().map((c) => c.name);
+  if (!propCols.includes('plot_map_url')) {
+    db.exec("ALTER TABLE properties ADD COLUMN plot_map_url TEXT NOT NULL DEFAULT ''");
+  }
+  if (!propCols.includes('plot_states_json')) {
+    db.exec("ALTER TABLE properties ADD COLUMN plot_states_json TEXT NOT NULL DEFAULT '{}'");
+  }
+
   seedDefaults(db);
 
   return {
@@ -501,8 +523,8 @@ export async function createSqliteStore() {
             slug, title, category, sub_type, price, city, state, location,
             total_area, dimensions, road_connectivity, nearby_locations,
             description, maps_url, latitude, longitude, photos_json, videos_json,
-            is_published, featured
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            plot_map_url, plot_states_json, is_published, featured
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           data.slug,
@@ -518,11 +540,13 @@ export async function createSqliteStore() {
           data.road_connectivity,
           data.nearby_locations,
           data.description,
-          data.maps_url,
+          data.maps_url || '',
           data.latitude || '',
           data.longitude || '',
           JSON.stringify(data.photos_json || []),
           JSON.stringify(data.videos_json || []),
+          data.plot_map_url || '',
+          JSON.stringify(data.plot_states_json || {}),
           data.is_published ? 1 : 0,
           data.featured ? 1 : 0
         );
@@ -535,7 +559,7 @@ export async function createSqliteStore() {
           title = ?, category = ?, sub_type = ?, price = ?, city = ?, state = ?, location = ?,
           total_area = ?, dimensions = ?, road_connectivity = ?, nearby_locations = ?,
           description = ?, maps_url = ?, latitude = ?, longitude = ?,
-          photos_json = ?, videos_json = ?, is_published = ?, featured = ?,
+          photos_json = ?, videos_json = ?, plot_map_url = ?, is_published = ?, featured = ?,
           updated_at = datetime('now')
          WHERE id = ?`
       ).run(
@@ -551,13 +575,22 @@ export async function createSqliteStore() {
         data.road_connectivity,
         data.nearby_locations,
         data.description,
-        data.maps_url,
+        data.maps_url || '',
         data.latitude || '',
         data.longitude || '',
         JSON.stringify(data.photos_json || []),
         JSON.stringify(data.videos_json || []),
+        data.plot_map_url || '',
         data.is_published ? 1 : 0,
         data.featured ? 1 : 0,
+        Number(id)
+      );
+      return db.prepare('SELECT * FROM properties WHERE id = ?').get(Number(id));
+    },
+
+    async updatePropertyPlots(id, plotStatesObj) {
+      db.prepare("UPDATE properties SET plot_states_json = ?, updated_at = datetime('now') WHERE id = ?").run(
+        JSON.stringify(plotStatesObj || {}),
         Number(id)
       );
       return db.prepare('SELECT * FROM properties WHERE id = ?').get(Number(id));

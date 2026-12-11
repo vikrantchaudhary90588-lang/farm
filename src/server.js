@@ -11,7 +11,13 @@ import {
   signSessionToken,
   verifyPassword
 } from './auth.js';
-import { hydrateProperty, hydrateRegion, safeParseJsonArray, slugify } from './db.js';
+import {
+  hydrateProperty,
+  hydrateRegion,
+  safeParseJsonArray,
+  safeParseJsonObject,
+  slugify
+} from './db.js';
 import { parseMultipartForm, readRequestBody } from './multipart.js';
 import { getConfiguredStorageMode, getStore } from './store.js';
 
@@ -44,7 +50,7 @@ const MIME_TYPES = {
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
-  'X-Frame-Options': 'DENY',
+  'X-Frame-Options': 'SAMEORIGIN',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
 };
@@ -187,17 +193,22 @@ function parseJsonArrayField(raw, fallback = []) {
 }
 
 async function handleMultipartUpload(req, kind, store) {
+  const allowHtml = kind === 'property';
   if (store.mode === 'supabase') {
-    const parsed = await parseMultipartForm(req, { memoryOnly: true });
+    const parsed = await parseMultipartForm(req, { memoryOnly: true, allowHtml });
     const photos = [];
     const videos = [];
+    const maps = [];
     for (const file of parsed.files.photos || []) {
       photos.push(await store.saveUploadedFile(kind, file));
     }
     for (const file of parsed.files.videos || []) {
       videos.push(await store.saveUploadedFile(kind, file));
     }
-    return { fields: parsed.fields, photos, videos };
+    for (const file of parsed.files.plot_map_file || []) {
+      maps.push(await store.saveUploadedFile(kind, file));
+    }
+    return { fields: parsed.fields, photos, videos, plotMapFileUrl: maps[0] || '' };
   }
 
   const dirs =
@@ -211,16 +222,20 @@ async function handleMultipartUpload(req, kind, store) {
       : {
           images: path.join(UPLOADS_DIR, 'properties'),
           videos: path.join(UPLOADS_DIR, 'videos'),
+          maps: path.join(UPLOADS_DIR, 'maps'),
           default: path.join(UPLOADS_DIR, 'properties'),
           imagesUrlPrefix: '/uploads/properties',
           videosUrlPrefix: '/uploads/videos',
-          defaultUrlPrefix: '/uploads/properties'
+          mapsUrlPrefix: '/uploads/maps',
+          defaultUrlPrefix: '/uploads/properties',
+          allowHtml: true
         };
   const parsed = await parseMultipartForm(req, dirs);
   return {
     fields: parsed.fields,
     photos: (parsed.files.photos || []).map((f) => f.url),
-    videos: (parsed.files.videos || []).map((f) => f.url)
+    videos: (parsed.files.videos || []).map((f) => f.url),
+    plotMapFileUrl: parsed.files.plot_map_file?.[0]?.url || ''
   };
 }
 
@@ -358,16 +373,40 @@ const server = http.createServer(async (req, res) => {
     const pathname = parsedUrl.pathname;
     const method = (req.method || 'GET').toUpperCase();
 
-    // SEO: robots.txt and dynamic XML sitemap for Google Search Console
+    // SEO & AI Search: robots.txt, llms.txt, and dynamic XML sitemap
     if (method === 'GET' && pathname === '/robots.txt') {
-      const origin = process.env.PUBLIC_SITE_URL || `https://${req.headers.host || 'farmov.in'}`;
+      const origin = (process.env.PUBLIC_SITE_URL || `https://${req.headers.host || 'farmov.in'}`).replace(/\/+$/, '');
       const body = [
         'User-agent: *',
         'Allow: /',
         'Disallow: /admin',
         'Disallow: /api/admin/',
         '',
-        `Sitemap: ${origin.replace(/\/+$/, '')}/sitemap.xml`,
+        'User-agent: Googlebot',
+        'Allow: /',
+        '',
+        'User-agent: Google-Extended',
+        'Allow: /',
+        '',
+        'User-agent: OAI-SearchBot',
+        'Allow: /',
+        '',
+        'User-agent: ChatGPT-User',
+        'Allow: /',
+        '',
+        'User-agent: GPTBot',
+        'Allow: /',
+        '',
+        'User-agent: ClaudeBot',
+        'Allow: /',
+        '',
+        'User-agent: Claude-Web',
+        'Allow: /',
+        '',
+        'User-agent: PerplexityBot',
+        'Allow: /',
+        '',
+        `Sitemap: ${origin}/sitemap.xml`,
         ''
       ].join('\n');
       res.writeHead(200, {
@@ -376,6 +415,56 @@ const server = http.createServer(async (req, res) => {
         'Cache-Control': 'public, max-age=3600'
       });
       return res.end(body);
+    }
+
+    if (method === 'GET' && (pathname === '/llms.txt' || pathname === '/llms-full.txt')) {
+      const origin = (process.env.PUBLIC_SITE_URL || `https://${req.headers.host || 'farmov.in'}`).replace(/\/+$/, '');
+      const store = await getStore();
+      const [settings, rows] = await Promise.all([
+        store.getSettingsMap(),
+        store.getPublishedProperties()
+      ]);
+      const props = rows.map(hydrateProperty);
+      const wa = settings.whatsapp_number || '917535905819';
+      const email = settings.contact_email || 'contact@farmov.in';
+      const lines = [
+        '# FARMOV — Indian Real Estate & Land Advisory Platform',
+        '',
+        '> Official Website: ' + origin,
+        '> Brand Disambiguation: FARMOV (farmov.in) is an Indian real estate, land acquisition, commercial plot, residential property, agricultural land, and Joint Venture (JV) advisory platform. It is NOT a pharmaceutical, medicine, or healthcare product.',
+        '',
+        '## Core Business & Service Areas',
+        '- Tagline: Where lands Meets Opportunity.',
+        '- Service Regions: Uttar Pradesh (Lucknow, Amausi, Noida, Greater Noida, Jewar, Yamuna Expressway), Delhi (South Delhi, Chhatarpur), NCR (Gurugram, Ghaziabad, Faridabad), Uttarakhand (Dehradun, Prem Nagar Chakrata Road, Rishikesh, Haridwar), and All Over India.',
+        '- Property Categories: Commercial Properties & Plots, Residential Properties & Villas, Agricultural & Development Lands, Real Estate Joint Ventures (JV).',
+        '- Commission Policy: WE CHARGE 2% — FARMOV charges a 2% commission on total property deal value upon successful completion of the transaction.',
+        `- Direct Contact: WhatsApp +${wa} | Email ${email}`,
+        '',
+        '## Key Pages',
+        `- Home & Interactive 3D Plot Maps: ${origin}/`,
+        `- Find Property (Buyer Requirements): ${origin}/find-property`,
+        `- Sell Property (Verified Submission Desk): ${origin}/sell-property`,
+        `- AI Property Match Quiz: ${origin}/ai-quiz`,
+        `- Joint Venture (JV) Opportunities: ${origin}/joint-venture`,
+        `- How We Work: ${origin}/how-we-work`,
+        `- Commission Policy: ${origin}/commission-policy`,
+        `- Contact Us: ${origin}/contact`,
+        '',
+        '## Active Verified Real Estate Listings'
+      ];
+      for (const p of props) {
+        lines.push(`- **${p.title}** (${p.category}) — ${p.location} | Area: ${p.total_area} | Connectivity: ${p.road_connectivity}`);
+        if (pathname === '/llms-full.txt' && p.description) {
+          lines.push(`  Summary: ${p.description}`);
+        }
+      }
+      lines.push('');
+      res.writeHead(200, {
+        ...SECURITY_HEADERS,
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'public, max-age=1800'
+      });
+      return res.end(lines.join('\n'));
     }
 
     if (method === 'GET' && pathname === '/sitemap.xml') {
@@ -448,6 +537,38 @@ const server = http.createServer(async (req, res) => {
         search
       });
       return sendJson(res, 200, { properties: rows.map(hydrateProperty) });
+    }
+
+    // Public live 3D plot map state (for interactive plot maps + WhatsApp plot enquiry)
+    if (method === 'GET' && pathname === '/api/public/plot-map-state') {
+      const store = await getStore();
+      const propertyIdParam = Number(parsedUrl.searchParams.get('propertyId') || 0);
+      const mapParam = sanitizeText(parsedUrl.searchParams.get('map') || '', 300).toLowerCase();
+
+      const [settings, rows] = await Promise.all([
+        store.getSettingsMap(),
+        store.getPublishedProperties()
+      ]);
+      const allProps = rows.map(hydrateProperty);
+      let matched = propertyIdParam ? allProps.find((p) => Number(p.id) === propertyIdParam) : null;
+      if (!matched && mapParam) {
+        matched = allProps.find((p) => (p.plot_map_url || '').toLowerCase().includes(mapParam));
+      }
+
+      return sendJson(res, 200, {
+        whatsapp_number: settings.whatsapp_number || '917535905819',
+        property: matched
+          ? {
+              id: matched.id,
+              title: matched.title,
+              location: matched.location,
+              city: matched.city,
+              category: matched.category,
+              plot_map_url: matched.plot_map_url
+            }
+          : null,
+        plot_states: matched?.plot_states || {}
+      });
     }
 
     // AI Property Search & Match Recommendation Engine
@@ -857,12 +978,14 @@ const server = http.createServer(async (req, res) => {
         let fields = {};
         let uploadedPhotos = [];
         let uploadedVideos = [];
+        let uploadedMapUrl = '';
 
         if (contentType.includes('multipart/form-data')) {
           const parsed = await handleMultipartUpload(req, 'property', store);
           fields = parsed.fields;
           uploadedPhotos = parsed.photos;
           uploadedVideos = parsed.videos;
+          uploadedMapUrl = parsed.plotMapFileUrl || '';
         } else {
           fields = await readJsonBody(req);
         }
@@ -886,7 +1009,8 @@ const server = http.createServer(async (req, res) => {
         const description = sanitizeText(fields.description, 3000);
         const latitude = sanitizeText(fields.latitude, 40);
         const longitude = sanitizeText(fields.longitude, 40);
-        const maps_url = buildMapsUrl(fields.maps_url, latitude, longitude, location);
+        const maps_url = sanitizeText(fields.maps_url || '', 1000);
+        const plot_map_url = sanitizeText(uploadedMapUrl || fields.plot_map_url || '', 500);
         const is_published = !(String(fields.is_published) === 'false' || String(fields.is_published) === '0');
         const featured = String(fields.featured) === 'true' || String(fields.featured) === '1';
 
@@ -916,6 +1040,8 @@ const server = http.createServer(async (req, res) => {
           longitude,
           photos_json: photos,
           videos_json: videos,
+          plot_map_url,
+          plot_states_json: {},
           is_published,
           featured
         });
@@ -933,12 +1059,14 @@ const server = http.createServer(async (req, res) => {
         let fields = {};
         let uploadedPhotos = [];
         let uploadedVideos = [];
+        let uploadedMapUrl = '';
 
         if (contentType.includes('multipart/form-data')) {
           const parsed = await handleMultipartUpload(req, 'property', store);
           fields = parsed.fields;
           uploadedPhotos = parsed.photos;
           uploadedVideos = parsed.videos;
+          uploadedMapUrl = parsed.plotMapFileUrl || '';
         } else {
           fields = await readJsonBody(req);
         }
@@ -969,7 +1097,11 @@ const server = http.createServer(async (req, res) => {
         const description = sanitizeText(fields.description ?? existing.description, 3000);
         const latitude = sanitizeText(fields.latitude ?? existing.latitude, 40);
         const longitude = sanitizeText(fields.longitude ?? existing.longitude, 40);
-        const maps_url = buildMapsUrl(fields.maps_url ?? existing.maps_url, latitude, longitude, location);
+        const maps_url = sanitizeText(fields.maps_url ?? existing.maps_url ?? '', 1000);
+        const plot_map_url = sanitizeText(
+          uploadedMapUrl || (fields.plot_map_url !== undefined ? fields.plot_map_url : existing.plot_map_url || ''),
+          500
+        );
         const is_published =
           fields.is_published !== undefined
             ? String(fields.is_published) === 'true' || String(fields.is_published) === '1'
@@ -997,9 +1129,48 @@ const server = http.createServer(async (req, res) => {
           longitude,
           photos_json: photos,
           videos_json: videos,
+          plot_map_url,
           is_published,
           featured
         });
+        return sendJson(res, 200, { ok: true, property: hydrateProperty(updated) });
+      }
+
+      const plotsMatch = pathname.match(/^\/api\/admin\/properties\/(\d+)\/plots$/);
+      if (plotsMatch && method === 'PUT') {
+        const id = Number(plotsMatch[1]);
+        const existing = await store.getPropertyById(id);
+        if (!existing) return sendJson(res, 404, { error: 'Property listing not found.' });
+        const body = await readJsonBody(req);
+        const currentStates = safeParseJsonObject(existing.plot_states_json);
+        let nextStates = currentStates;
+
+        if (body.reset) {
+          nextStates = {};
+        } else if (body.plot_states && typeof body.plot_states === 'object') {
+          nextStates = { ...currentStates, ...body.plot_states };
+        } else if (body.plotId) {
+          const pid = sanitizeText(body.plotId, 40);
+          const status = ['available', 'booked', 'sold'].includes(body.status) ? body.status : undefined;
+          const prev = (currentStates.plots && currentStates.plots[pid]) || {};
+          const updatedPlot = {
+            ...prev,
+            ...(status ? { status } : {}),
+            ...(Number.isFinite(Number(body.sqft)) && Number(body.sqft) >= 100 ? { sqft: Number(body.sqft) } : {})
+          };
+          nextStates = {
+            ...currentStates,
+            ...(Number.isFinite(Number(body.bighaSqFt)) && Number(body.bighaSqFt) >= 1000
+              ? { bighaSqFt: Number(body.bighaSqFt) }
+              : {}),
+            plots: {
+              ...(currentStates.plots || {}),
+              [pid]: updatedPlot
+            }
+          };
+        }
+
+        const updated = await store.updatePropertyPlots(id, nextStates);
         return sendJson(res, 200, { ok: true, property: hydrateProperty(updated) });
       }
 

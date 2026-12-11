@@ -2086,6 +2086,23 @@ a {
   box-shadow: var(--shadow-lg);
 }
 
+.modal-panel.is-plot-map {
+  width: min(1260px, 98vw);
+  max-height: 94vh;
+  display: flex;
+  flex-direction: column;
+  padding: 0.95rem 1.1rem;
+}
+
+.plot-map-frame {
+  width: 100%;
+  height: min(78vh, 760px);
+  border: 0;
+  border-radius: 14px;
+  background: #0f172a;
+  display: block;
+}
+
 .modal-header {
   display: flex;
   justify-content: space-between;
